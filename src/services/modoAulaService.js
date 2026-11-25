@@ -12,7 +12,7 @@
 
 import { obtenerPlanificacionesDetalladas } from "../firebase.js";
 import { backfillCapaCurricular, obtenerPlanificacionActiva, vincularPlanificacionACurso } from "./planificacionDataService.js";
-import { corregirFechasCapa, fechaLocalISO, obtenerClaseDeHoy } from "./hiloPedagogico.js";
+import { corregirFechasCapa, fechaLocalISO, instrumentosConElAplicado, obtenerClaseDeHoy } from "./hiloPedagogico.js";
 import { claseParaMostrar } from "../utils/horaExtra.js";
 import {
   guardarResultadoInstrumento,
@@ -141,12 +141,26 @@ export const evaluarYRegistrar = async ({ instrumento, aplicaciones = [], claseT
 
   // Cargar una sola vez el contexto del plan para las consolidaciones
   const planificacionId = instrumento.planificacionId || "";
-  const [instrumentosPlan, resultadosPlan] = planificacionId
-    ? await Promise.all([
-        obtenerInstrumentosPorPlanificacion(planificacionId).catch(() => [instrumento]),
-        obtenerResultadosPorPlanificacion(planificacionId).catch(() => []),
-      ])
-    : [[instrumento], []];
+  let instrumentosPlan = [];
+  let resultadosPlan = [];
+  if (planificacionId) {
+    try {
+      [instrumentosPlan, resultadosPlan] = await Promise.all([
+        obtenerInstrumentosPorPlanificacion(planificacionId),
+        obtenerResultadosPorPlanificacion(planificacionId),
+      ]);
+    } catch (error) {
+      // Sin las notas anteriores, la nueva las reemplazaría en el Registro
+      return {
+        exitosos: [],
+        errores: aplicaciones.map((aplicacion) => ({
+          estudianteId: aplicacion.estudianteId,
+          mensaje: `No se pudieron leer las notas anteriores del plan (${error.message}). La nota no se guardó; intenta otra vez.`,
+        })),
+      };
+    }
+  }
+  instrumentosPlan = instrumentosConElAplicado(instrumentosPlan, instrumento);
 
   for (const aplicacion of aplicaciones) {
     const nombre = aplicacion.estudianteNombre || aplicacion.estudianteId;

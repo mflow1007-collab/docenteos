@@ -28,6 +28,8 @@ import { FormularioAnotacion } from '../components/RegistroAnecdotico.jsx'
 import { idEstudiante } from '../utils/idEstudiante.js'
 import { revisarListaEstudiantes } from '../utils/listaEstudiantes.js'
 import AvisoListaEstudiantes from '../components/AvisoListaEstudiantes.jsx'
+import VerInstrumento from '../components/VerInstrumento.jsx'
+import { htmlDeInstrumento, idsInstrumentoAula, separarLegado, vistaDeInstrumento } from '../utils/instrumentoAula.js'
 import ActividadesUnidadPanel from '../components/ActividadesUnidadPanel.jsx'
 import { formatearUnidadHTML, formatearGuiaMaestroHTML } from '../services/unidadAprendizajeService.js'
 import { generarGuiaMaestro } from '../services/guiaMaestroService.js'
@@ -74,6 +76,7 @@ function normalizarMomento(mom) {
       agente:      mom.evaluacion?.agente || '',
       tecnica:     mom.evaluacion?.tecnica || '',
       instrumento: mom.evaluacion?.instrumento || '',
+      criterios:   mom.evaluacion?.criterios || '',
     },
     recursos: {
       humanos:      mom.recursos?.humanos || '',
@@ -270,7 +273,7 @@ function crearInstrumentosDesdeRaw(raw = {}, contexto = {}) {
     const distribucion = raw?.distribucion?.find((item) => item.key === def.key)
     instrumentos.push({
       ...base,
-      id: `${base.planificacionId || 'plan'}-${def.key}`,
+      ...idsInstrumentoAula(`${base.planificacionId || 'plan'}-${def.key}`, contexto.claseId),
       tipo: def.tipo,
       nombre: distribucion?.nombre ? `${distribucion.nombre}${def.tipo === 'Rúbrica' && contexto.tema ? ` - ${contexto.tema}` : ''}` : def.nombre,
       momento: def.momento,
@@ -311,7 +314,8 @@ function extraerInstrumentos(dia, contexto = {}) {
         competencia: contexto.competencia || '',
         actividad: contexto.tema || '',
         unidad: contexto.unidad || contexto.tema || '',
-        id: `${contexto.planId || 'plan'}-${tipo}-${ev.instrumento}`.replace(/\s+/g, '-').toLowerCase(),
+        ...idsInstrumentoAula(`${contexto.planId || 'plan'}-${tipo}-${ev.instrumento}`, contexto.claseId),
+        criteriosClase: ev.criterios || '',
         nombre: ev.instrumento,
         tipo,
         agente: ev.agente || 'Docente',
@@ -368,8 +372,11 @@ function combinarInstrumentosAula(instrumentosGuardados = [], instrumentosInferi
     vistos.add(key)
     combinados.push(normalizado)
   }
-  instrumentosGuardados.forEach((inst) => agregar(inst, 'guardado'))
-  instrumentosInferidos.forEach((inst) => agregar(inst, 'inferido'))
+  // Lo guardado con el id viejo (sin clase) solo vale en su clase
+  const { guardados, inferidos } = separarLegado(instrumentosGuardados, instrumentosInferidos, contexto.claseId)
+  const criteriosDe = new Map(instrumentosInferidos.flatMap((i) => [[i.id, i.criteriosClase], [i.idLegado, i.criteriosClase]]))
+  guardados.forEach((inst) => agregar({ ...inst, criteriosClase: criteriosDe.get(inst.id) || '' }, 'guardado'))
+  inferidos.forEach((inst) => agregar(inst, 'inferido'))
   return combinados.sort((a, b) => {
     if (a.origenAula !== b.origenAula) return a.origenAula === 'guardado' ? -1 : 1
     return (Number(a.orden) || 99) - (Number(b.orden) || 99)
@@ -630,7 +637,7 @@ function Pill({ children, color = '#7c3aed', bg = '#f5f3ff', icon }) {
   )
 }
 
-function InstrCard({ inst, onAplicar }) {
+function InstrCard({ inst, onAplicar, onVer }) {
   const colores = {
     'Rúbrica':           { bg:'#faf5ff', borde:'#a78bfa', txt:'#6d28d9' },
     'Lista de cotejo':   { bg:'#eff6ff', borde:'#60a5fa', txt:'#1d4ed8' },
@@ -688,7 +695,7 @@ function InstrCard({ inst, onAplicar }) {
           fontWeight:900,
           cursor:'pointer',
         }}>Aplicar</button>
-        <button style={{
+        <button onClick={onVer} style={{
           background:'#fff', color:c.txt, border:`1px solid ${c.borde}`, borderRadius:8,
           padding:'7px 12px', fontSize:12, fontWeight:900, cursor:'pointer',
         }}>Ver</button>
@@ -927,6 +934,7 @@ export default function ModoAulaPage({ cursos = [], cursoActivo = null, onIrA, o
   const [cargandoInstrumentosDia, setCargandoInstrumentosDia] = useState(false)
   const [instrumentoModal, setInstrumentoModal] = useState(null)
   const [notasInstrumento, setNotasInstrumento] = useState({})
+  const [instrumentoVer, setInstrumentoVer] = useState(null)
   const [puntajeInstrumento, setPuntajeInstrumento] = useState(100)
   const [obsInstrumento,   setObsInstrumento]   = useState('')
   const [guardandoInstrumento, setGuardandoInstrumento] = useState(false)
@@ -1450,6 +1458,8 @@ export default function ModoAulaPage({ cursos = [], cursoActivo = null, onIrA, o
   }, [busquedaEstudianteEv, estudiantesAula])
   const contextoInstrumentos = useMemo(() => ({
     planId: planActivo?.id,
+    // Cada clase con su instrumento; sin capa curricular, el número del día
+    claseId: claseCapaDelDia(planActivo, diaActivo)?.claseId || (diaActivo?.diaNum != null ? `dia-${diaActivo.diaNum}` : ''),
     cursoId: cursoParaAula?.id,
     curso: cursoParaAula?.nombre || cursoParaAula?.name || cursoParaAula?.grado || '',
     grado: claseNorm?.grado || cursoParaAula?.grado || '',
@@ -1463,7 +1473,7 @@ export default function ModoAulaPage({ cursos = [], cursoActivo = null, onIrA, o
       || '',
     instrumentosRaw: claseNorm?.instrumentosRaw,
     maximoInstrumentosPorDia: claseNorm?.resumenEval?.maximoInstrumentosPorDia || claseNorm?.instrumentosRaw?.maximoInstrumentosPorDia || 3,
-  }), [diaActivo?.titulo, planActivo, claseNorm, cursoParaAula, periodoRegistro])
+  }), [diaActivo, planActivo, claseNorm, cursoParaAula, periodoRegistro])
   const instrumentos = useMemo(() => {
     const inferidos = extraerInstrumentos(diaActivo, contextoInstrumentos)
     return combinarInstrumentosAula(instrumentosGuardadosDia, inferidos, contextoInstrumentos)
@@ -2081,6 +2091,15 @@ export default function ModoAulaPage({ cursos = [], cursoActivo = null, onIrA, o
     }}>
       {SelectorModal}
       {InstrumentoModal}
+      {instrumentoVer && (() => {
+        const vista = vistaDeInstrumento(instrumentoVer, planActivo?.contenido?.anexos)
+        const subtitulo = `${diaActivo?.semana ? `Semana ${diaActivo.semana} · ` : ''}Clase ${diaActivo?.diaNum || '—'}${diaActivo?.titulo ? ` · ${diaActivo.titulo}` : ''}`
+        return (
+          <VerInstrumento vista={vista} subtitulo={subtitulo} onCerrar={() => setInstrumentoVer(null)}
+            onAplicar={() => { setInstrumentoVer(null); abrirInstrumento(instrumentoVer) }}
+            onImprimir={() => abrirHTMLEnPestana(htmlDeInstrumento(vista, subtitulo))} />
+        )
+      })()}
 
       {/* ══ F1: buscando / atando el plan del curso (la primera vez tarda) ══ */}
       {preparandoClase && !planActivo && (
@@ -2879,7 +2898,7 @@ export default function ModoAulaPage({ cursos = [], cursoActivo = null, onIrA, o
               </div>
             ) : (
               instrumentos.map((inst, i) => (
-                <InstrCard key={inst.id || i} inst={inst} onAplicar={() => abrirInstrumento(inst)} />
+                <InstrCard key={inst.id || i} inst={inst} onAplicar={() => abrirInstrumento(inst)} onVer={() => setInstrumentoVer(inst)} />
               ))
             )}
 

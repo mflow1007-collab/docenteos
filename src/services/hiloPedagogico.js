@@ -1160,6 +1160,26 @@ export const consolidarNotaAspecto = ({ aspecto, instrumentos = [], resultados =
 };
 
 /**
+ * Los instrumentos del plan con el que se está aplicando, tal como quedará guardado.
+ * Uno que sale del plan (Modo Aula) aún no existe en la base la primera vez: sin él,
+ * su nota no entraba en el cálculo. Conserva lo que el docente ya fijó (ponderación,
+ * exclusión). PURO.
+ */
+export const instrumentosConElAplicado = (instrumentos = [], instrumento = {}) => {
+  const id = String(instrumento.id || instrumento.instrumentoId || "");
+  const guardado = instrumentos.find((ins) => String(ins.id || ins.instrumentoId) === id);
+  const actual = {
+    ...(guardado || instrumento),
+    id,
+    valorMaximo: Number(instrumento.valorMaximo) || 100,
+    aspectoRegistroIds: instrumento.aspectoRegistroIds || [],
+  };
+  return guardado
+    ? instrumentos.map((ins) => (ins === guardado ? actual : ins))
+    : [...instrumentos, actual];
+};
+
+/**
  * F4 (A1): si el resultado trae puntos por fila de la rúbrica, el aspecto de
  * un indicador solo toma las filas de ese indicador. Sin detalle (o sin filas
  * de ese indicador) vale el resultado completo, como antes.
