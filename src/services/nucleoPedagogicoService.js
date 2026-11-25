@@ -353,6 +353,8 @@ export const sincronizarEvaluacionPedagogica = async ({ instrumento, aplicacion,
     competenciaIdx + 1,
     Number(instrumento.totalCompetencias || 0),
     registroActual.competenciasCantidad || 0,
+    // No recortar lo guardado (antes dejaba en 4 un registro de 7 columnas)
+    notasEstudiantes[aplicacion.estudianteId]?.competencias?.length || 0,
     registroActual.codigosCompetencias?.length || 0
   );
   const notasPrevias = notasEstudiantes[aplicacion.estudianteId] || crearNotasRegistroVacias(cantidadCompetencias);
