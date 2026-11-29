@@ -11,7 +11,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { registerHooks } from "node:module";
 
-const g = globalThis.__b = { docs: new Map(), lecturas: 0, escrituras: 0, lotes: 0, rondas: 0, fallaLectura: "", fallaLote: "" };
+const g = globalThis.__b = { docs: new Map(), lecturas: 0, escrituras: 0, lotes: 0, rondas: 0, fallaLectura: "", fallaLote: "", fallaDoc: "", fallaEscritura: "" };
 const local = new Map(); let localEscrituras = 0;
 globalThis.localStorage = { getItem: (k) => local.get(k) ?? null, setItem: (k, v) => { localEscrituras += 1; local.set(k, v); }, removeItem: (k) => local.delete(k) };
 
@@ -37,10 +37,10 @@ const FIRESTORE = `
   const unir = (a, b) => { const r = { ...a }; for (const [k, v] of Object.entries(b)) r[k] = v?._methodName === "arrayUnion" ? [...new Set([...(Array.isArray(a?.[k]) ? a[k] : []), ...v.v])] : v?._methodName ? "servidor" : plano(v) ? unir(plano(a?.[k]) ? a[k] : {}, v) : structuredClone(v); return r; };
   const poner = (ref, d, o) => g.docs.set(ref.path, unir(o?.merge ? g.docs.get(ref.path) || {} : {}, d));
   const foto = (p) => ({ id: p.split("/").at(-1), exists: () => g.docs.has(p), data: () => structuredClone(g.docs.get(p)) });
-  export const getDoc = async (r) => { g.lecturas += 1; await red(); return foto(r.path); };
+  export const getDoc = async (r) => { g.lecturas += 1; await red(); if (g.fallaDoc && r.path.includes(g.fallaDoc)) throw new Error("sin conexi贸n"); return foto(r.path); };
   export const getDocs = async (q) => { g.lecturas += 1; await red(); if (g.fallaLectura && q.path.includes(g.fallaLectura)) throw new Error("sin conexi贸n");
     const docs = [...g.docs.keys()].filter((r) => r.startsWith(q.path + "/") && !r.slice(q.path.length + 1).includes("/") && (q.w || []).every((f) => g.docs.get(r)[f.c] === f.v)).map(foto); return { docs, forEach: (f) => docs.forEach(f) }; };
-  export const setDoc = async (r, d, o) => { revisar(d); g.escrituras += 1; await red(); poner(r, d, o); };
+  export const setDoc = async (r, d, o) => { revisar(d); g.escrituras += 1; await red(); if (g.fallaEscritura && r.path.includes(g.fallaEscritura)) throw new Error("no cabe en Firestore"); poner(r, d, o); };
   export const updateDoc = async (r, d) => { g.escrituras += 1; await red(); if (!g.docs.has(r.path)) throw Object.assign(new Error("no existe"), { code: "not-found" }); poner(r, d, { merge: true }); };
   export const addDoc = async () => ({}), deleteDoc = async () => {};
   export const writeBatch = () => { const l = []; return { set: (r, d, o) => { revisar(d); l.push([r, d, o]); }, commit: async () => {
@@ -69,6 +69,8 @@ registerHooks({
 });
 globalThis.__env = Object.fromEntries([...readFileSync(new URL("../src/firebase.js", import.meta.url), "utf8").matchAll(/VITE_FIREBASE_\w+/g)].map(([k]) => [k, "demo"]));
 
+// Los fallos provocados a prop贸sito los registra la app en consola; aqu铆 se comprueban por su aviso
+console.error = () => {};
 const { evaluarYRegistrar } = await import("../src/services/modoAulaService.js");
 const { repartirEnLotes } = await import("../src/utils/lotesFirestore.js");
 
@@ -77,7 +79,7 @@ const check = async (n, fn) => { try { await fn(); pasos += 1; console.log(`  鉁
 const IND = ["I1", "I2", "I3"];
 const curso = "usuarios/u1/cursos/c1";
 const empezar = () => {
-  g.docs.clear(); local.clear(); Object.assign(g, { fallaLectura: "", fallaLote: "" });
+  g.docs.clear(); local.clear(); Object.assign(g, { fallaLectura: "", fallaLote: "", fallaDoc: "", fallaEscritura: "" });
   IND.forEach((id, i) => g.docs.set(`${curso}/registroAspectos/p_${id}`, { planificacionId: "p", indicadorId: id, puntajeMaximo: [34, 33, 33][i], estado: "activo", orden: i }));
 };
 const instrumento = (id = "ins-d6", extra = {}) => ({ id, nombre: "Lista (Anexo B)", tipo: "Lista de cotejo", valorMaximo: 100, cursoId: "c1", planificacionId: "p", claseId: "clase-s2-d6", periodo: "Periodo 1", indicadorIds: IND, aspectoRegistroIds: IND.map((i) => `p_${i}`), indicadores: [], ...extra });
@@ -156,6 +158,34 @@ await check("un curso muy grande se parte en lotes sin partir a un estudiante", 
   const lotes = repartirEnLotes(Array.from({ length: 10 }, (_, id) => ({ id, escrituras: [1, 2, 3] })), { maximo: 10, reservadas: 1 });
   assert.deepEqual(lotes.map((l) => l.length), [3, 3, 3, 1]);
   assert.deepEqual([repartirEnLotes([]), repartirEnLotes([{ escrituras: Array(900).fill(1) }]).length], [[], 1]);
+});
+
+await check("el registro ya no guarda en cada estudiante la copia de las evidencias del curso", async () => {
+  empezar();
+  await evaluarYRegistrar({ instrumento: instrumento(), aplicaciones: alumnos(35) });
+  const registro = g.docs.get("registrosCalificaciones/u1_c1");
+  assert.equal(Object.values(registro.notasEstudiantes).filter((n) => "fuenteInstrumentos" in n).length, 0);
+  assert.ok(JSON.stringify(registro).length < 120 * 1024, `${Math.round(JSON.stringify(registro).length / 1024)} KB`);
+});
+await check("si el resumen del registro no se guarda, las notas s铆 y se avisa (antes solo consola)", async () => {
+  empezar(); g.fallaEscritura = "registrosCalificaciones";
+  const r = await evaluarYRegistrar({ instrumento: instrumento(), aplicaciones: alumnos(2) });
+  assert.deepEqual([r.exitosos.length, r.errores], [2, []]);
+  assert.match(r.avisos.join(" "), /resumen del registro del curso no se guard贸: .*no cabe/);
+  assert.ok(nota("e0") && nota("e1"), "las notas por indicador quedaron");
+});
+await check("si no se puede leer el registro, no se escribe encima (la asistencia se conserva)", async () => {
+  empezar();
+  g.docs.set("registrosCalificaciones/u1_c1", { asistencia: [{ id: "e0", meses: { Agosto: "P" } }], observaciones: { e0: "nota" } });
+  g.fallaDoc = "registrosCalificaciones";
+  const r = await evaluarYRegistrar({ instrumento: instrumento(), aplicaciones: alumnos(2) });
+  assert.equal(r.exitosos.length, 2);
+  assert.match(r.avisos.join(" "), /no se pudo leer el registro del curso/);
+  assert.deepEqual(g.docs.get("registrosCalificaciones/u1_c1"), { asistencia: [{ id: "e0", meses: { Agosto: "P" } }], observaciones: { e0: "nota" } });
+});
+await check("sin fallos no hay avisos", async () => {
+  empezar();
+  assert.deepEqual((await evaluarYRegistrar({ instrumento: instrumento(), aplicaciones: alumnos(2) })).avisos, []);
 });
 
 console.log(`\n${pasos} ok, ${fallos} fallos\n`);

@@ -1648,7 +1648,7 @@ export default function ModoAulaPage({ cursos = [], cursoActivo = null, onIrA, o
           : (capa?.indicadoresSeleccionados || []).map(ind => ind.descripcion),
       }
 
-      const { exitosos, errores } = await evaluarYRegistrar({
+      const { exitosos, errores, avisos = [] } = await evaluarYRegistrar({
         instrumento: instrumentoHilo,
         claseTitulo: diaActivo?.titulo || '',
         aplicaciones: aplicaciones.map(({ estudiante, puntos }) => ({
@@ -1681,7 +1681,9 @@ export default function ModoAulaPage({ cursos = [], cursoActivo = null, onIrA, o
         setEvidencias(arr)
         guardarEvidenciasLocal(planActivo.id, diaActivo.diaNum, arr)
       }
-      setMensajeInstrumento({ tipo:'ok', texto:'Evaluación registrada: resultado guardado, Mi Registro actualizado y evidencias creadas.' })
+      setMensajeInstrumento(avisos.length
+        ? { tipo:'aviso', texto:`Las notas se guardaron en Mi Registro, pero ${avisos.join('; ')}.` }
+        : { tipo:'ok', texto:'Evaluación registrada: resultado guardado, Mi Registro actualizado y evidencias creadas.' })
     } catch (error) {
       console.error('[ModoAula] Error en evaluar y registrar:', error)
       setMensajeInstrumento({ tipo:'error', texto:`No se pudo guardar: ${error.message || 'revisa la conexión e intenta otra vez.'}` })
@@ -2004,9 +2006,9 @@ export default function ModoAulaPage({ cursos = [], cursoActivo = null, onIrA, o
               marginTop:12,
               padding:'10px 12px',
               borderRadius:10,
-              border:`1px solid ${mensajeInstrumento.tipo === 'ok' ? '#86efac' : '#fecaca'}`,
-              background: mensajeInstrumento.tipo === 'ok' ? '#f0fdf4' : '#fef2f2',
-              color: mensajeInstrumento.tipo === 'ok' ? '#15803d' : '#b91c1c',
+              border:`1px solid ${{ ok:'#86efac', aviso:'#fcd34d' }[mensajeInstrumento.tipo] || '#fecaca'}`,
+              background: { ok:'#f0fdf4', aviso:'#fffbeb' }[mensajeInstrumento.tipo] || '#fef2f2',
+              color: { ok:'#15803d', aviso:'#92400e' }[mensajeInstrumento.tipo] || '#b91c1c',
               fontSize:12.5,
               fontWeight:800,
             }}>

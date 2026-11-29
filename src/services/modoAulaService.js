@@ -125,8 +125,8 @@ export const obtenerInstrumentosDelDia = (planificacionId, claseId) =>
  *      evaluación + expediente; F7: ya no crea otra evidencia ni escribe la
  *      celda de la C.F., que sale de las notas por indicador)
  *
- * Nunca falla silenciosamente: devuelve { exitosos, errores } con mensajes
- * claros por estudiante.
+ * Nunca falla silenciosamente: devuelve { exitosos, errores, avisos }: errores por
+ * estudiante y avisos de lo que no se guardó fuera de las notas (resumen, expediente).
  *
  * Etapa B: lee una sola vez y escribe el curso por lotes (antes, unas 10
  * operaciones seguidas por estudiante). Lo de un estudiante se guarda entero o no
@@ -242,10 +242,12 @@ export const evaluarYRegistrar = async ({ instrumento, aplicaciones = [], claseT
     }
   }));
 
-  // 4. Puente legacy (resumen de la evaluación + expediente), una vez por curso
+  // 4. Puente legacy (resumen de la evaluación + expediente), una vez por curso.
+  // Las notas ya están guardadas; si esto falla se dice, no solo por consola.
+  const avisos = [];
   const evaluados = guardados.filter((g) => g.resultado.estado === "evaluado");
   if (sincronizarLegacy && evaluados.length) {
-    await sincronizarEvaluacionesPedagogicas({
+    const legado = await sincronizarEvaluacionesPedagogicas({
       instrumento,
       cursoId: evaluados[0].resultado.cursoId,
       evaluados: evaluados.map(({ aplicacion, resultado, evidencia }) => ({
@@ -265,10 +267,9 @@ export const evaluarYRegistrar = async ({ instrumento, aplicaciones = [], claseT
           detalle: { fuente: "evaluar-y-registrar", claseId: resultado.claseId },
         },
       })),
-    }).catch((error) => {
-      console.warn("[evaluarYRegistrar] El puente legacy falló:", error);
-    });
+    }).catch((error) => ({ avisos: [`el resumen del registro no se guardó: ${error.message}`] }));
+    avisos.push(...(legado?.avisos || []));
   }
 
-  return { exitosos, errores };
+  return { exitosos, errores, avisos };
 };

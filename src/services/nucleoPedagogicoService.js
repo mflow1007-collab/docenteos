@@ -29,7 +29,6 @@ const crearNotasRegistroVacias = (cantidadCompetencias = 4) => ({
   })),
   ceCompletiva: "",
   ceExtraordinaria: "",
-  fuenteInstrumentos: {},
 });
 
 const indicePeriodoRegistro = (periodo = "") => {
@@ -377,16 +376,9 @@ const ponerEvaluacionEnRegistro = (registroActual, { instrumento, aplicacion, cu
   notasEstudiantes[aplicacion.estudianteId] = {
     ...notasPrevias,
     competencias,
-    fuenteInstrumentos: {
-      ...(notasPrevias.fuenteInstrumentos || {}),
-      [evaluacionId]: {
-        totalObtenido: estudianteConsolidado.totalObtenido,
-        totalMaximo: estudianteConsolidado.totalMaximo,
-        porcentaje: estudianteConsolidado.porcentaje,
-        instrumentos: estudianteConsolidado.instrumentos,
-        evidencias: evaluacionConAplicacion.evidencias,
-      },
-    },
+    // Sin `fuenteInstrumentos`: nadie lo leía y copiaba en cada estudiante las
+    // evidencias de todo el curso; con 35 estudiantes el registro se llenaba al
+    // tercer instrumento. Lo ya guardado se conserva (merge), no se borra aquí.
   };
 
   const evaluacionesInstrumentos = {
@@ -505,12 +497,21 @@ export const sincronizarEvaluacionPedagogica = async ({ instrumento, aplicacion,
 /**
  * El puente de arriba para un curso completo (ruta nueva, F7): lee el registro una
  * vez, pone a todos los estudiantes y lo guarda una vez; los expedientes van en lotes.
+ * Nunca falla en silencio: devuelve `avisos` con lo que no se guardó.
  * @param {Array} evaluados  [{ aplicacion, evidenciaDelResultado }]
+ * @returns {{ avisos: string[] }}
  */
 export const sincronizarEvaluacionesPedagogicas = async ({ instrumento, evaluados = [], cursoId }) => {
-  if (!evaluados.length) return;
+  if (!evaluados.length) return { avisos: [] };
+  const avisos = [];
   const cursoIdRegistro = cursoId || instrumento.cursoId || "registro-general";
-  const leido = await obtenerRegistroCalificaciones(cursoIdRegistro).catch(() => ({ data: null }));
+  let leido;
+  try {
+    leido = await obtenerRegistroCalificaciones(cursoIdRegistro);
+  } catch (error) {
+    // Sin leerlo, guardarlo pisaría la asistencia y las observaciones del curso
+    return { avisos: [`no se pudo leer el registro del curso (${error.message}); su resumen y los expedientes no se actualizaron`] };
+  }
   const registroActual = leido?.data || {};
   let acumulado = registroActual;
   const expedientes = [];
@@ -519,13 +520,22 @@ export const sincronizarEvaluacionesPedagogicas = async ({ instrumento, evaluado
     acumulado = { ...acumulado, notasEstudiantes: r.notasEstudiantes, evaluacionesInstrumentos: r.evaluacionesInstrumentos };
     expedientes.push({ evidencia: r.evidencia, instrumento, registroResumen: r.estudianteConsolidado });
   }
-  await guardarRegistroConEvaluaciones({
-    instrumento, cursoIdRegistro, registroActual,
-    notasEstudiantes: acumulado.notasEstudiantes, evaluacionesInstrumentos: acumulado.evaluacionesInstrumentos,
-  });
-  if (!auth?.currentUser || !db) return;
-  const preparados = (await Promise.all(expedientes.map(prepararExpedienteConEvidencia))).filter(Boolean);
-  for (const lote of repartirEnLotes(preparados.map((escritura) => ({ escrituras: [escritura] })))) {
-    await ponerEnLote(writeBatch(db), lote.flatMap((g) => g.escrituras)).commit();
+  try {
+    await guardarRegistroConEvaluaciones({
+      instrumento, cursoIdRegistro, registroActual,
+      notasEstudiantes: acumulado.notasEstudiantes, evaluacionesInstrumentos: acumulado.evaluacionesInstrumentos,
+    });
+  } catch (error) {
+    avisos.push(`el resumen del registro del curso no se guardó: ${error.message}`);
   }
+  if (!auth?.currentUser || !db) return { avisos };
+  try {
+    const preparados = (await Promise.all(expedientes.map(prepararExpedienteConEvidencia))).filter(Boolean);
+    for (const lote of repartirEnLotes(preparados.map((escritura) => ({ escrituras: [escritura] })))) {
+      await ponerEnLote(writeBatch(db), lote.flatMap((g) => g.escrituras)).commit();
+    }
+  } catch (error) {
+    avisos.push(`el expediente de los estudiantes no se actualizó: ${error.message}`);
+  }
+  return { avisos };
 };
