@@ -1,4 +1,4 @@
-import { doc, getDoc, serverTimestamp, setDoc } from "firebase/firestore";
+import { doc, getDoc, serverTimestamp, setDoc, writeBatch } from "firebase/firestore";
 import {
   auth,
   db,
@@ -11,6 +11,7 @@ import {
 } from "../firebase";
 import { estudianteDocId } from "./expedienteEstudianteService";
 import { aplicarNotaEnCelda } from "./hiloPedagogico.js";
+import { ponerEnLote, repartirEnLotes } from "../utils/lotesFirestore.js";
 
 const VALOR_INSTRUMENTO = {
   "Rúbrica": 100,
@@ -28,7 +29,6 @@ const crearNotasRegistroVacias = (cantidadCompetencias = 4) => ({
   })),
   ceCompletiva: "",
   ceExtraordinaria: "",
-  fuenteInstrumentos: {},
 });
 
 const indicePeriodoRegistro = (periodo = "") => {
@@ -176,8 +176,14 @@ const guardarEvidenciaFirestore = async (evidencia) => {
   );
 };
 
-const actualizarExpedienteConEvidencia = async ({ evidencia, instrumento, registroResumen }) => {
+const actualizarExpedienteConEvidencia = async (datos) => {
   if (!auth?.currentUser || !db) return;
+  const [ref, contenido, opciones] = await prepararExpedienteConEvidencia(datos);
+  await setDoc(ref, contenido, opciones);
+};
+
+/** Lee el expediente y devuelve su escritura [ref, datos, opciones], sin escribir. */
+const prepararExpedienteConEvidencia = async ({ evidencia, instrumento, registroResumen }) => {
   const uid = auth.currentUser.uid;
   const cursoId = evidencia.referencias.cursoId;
   const estudianteId = evidencia.referencias.estudianteId;
@@ -228,7 +234,7 @@ const actualizarExpedienteConEvidencia = async ({ evidencia, instrumento, regist
     ...timelinePrevio.filter((item) => item.id !== evidencia.id),
   ].slice(0, 80);
 
-  await setDoc(
+  return [
     expedienteRef,
     {
       id: estudianteDocId(cursoId, estudianteId),
@@ -242,21 +248,15 @@ const actualizarExpedienteConEvidencia = async ({ evidencia, instrumento, regist
       timeline,
       actualizadoEn: serverTimestamp(),
     },
-    { merge: true }
-  );
+    { merge: true },
+  ];
 };
 
 /**
- * `evidenciaDelResultado` (F7): id de la evidencia que ya guardó la ruta nueva
- * (evaluarYRegistrar: resultado → notas por indicador → evidencia). Con él, el
- * puente no crea otra evidencia ni otra columna/nota de aspecto ni escribe la
- * celda de la C.F. (sale de las notas por indicador); solo deja el resumen de
- * la evaluación y el expediente.
+ * El registro del curso con la evaluación de UN estudiante dentro. PURO: varios
+ * estudiantes se encadenan y el documento se guarda una sola vez.
  */
-export const sincronizarEvaluacionPedagogica = async ({ instrumento, aplicacion, cursoId, evidenciaDelResultado = "" }) => {
-  const cursoIdRegistro = cursoId || instrumento.cursoId || "registro-general";
-  const resultado = await obtenerRegistroCalificaciones(cursoIdRegistro).catch(() => ({ data: null }));
-  const registroActual = resultado?.data || {};
+const ponerEvaluacionEnRegistro = (registroActual, { instrumento, aplicacion, cursoIdRegistro, evidenciaDelResultado }) => {
   const evaluacionesActuales = registroActual.evaluacionesInstrumentos || {};
   const evaluacionId = crearEvaluacionIdPedagogica(instrumento);
   const referencias = crearReferenciasPedagogicas({ instrumento, aplicacion, cursoIdRegistro });
@@ -353,6 +353,8 @@ export const sincronizarEvaluacionPedagogica = async ({ instrumento, aplicacion,
     competenciaIdx + 1,
     Number(instrumento.totalCompetencias || 0),
     registroActual.competenciasCantidad || 0,
+    // No recortar lo guardado (antes dejaba en 4 un registro de 7 columnas)
+    notasEstudiantes[aplicacion.estudianteId]?.competencias?.length || 0,
     registroActual.codigosCompetencias?.length || 0
   );
   const notasPrevias = notasEstudiantes[aplicacion.estudianteId] || crearNotasRegistroVacias(cantidadCompetencias);
@@ -376,16 +378,9 @@ export const sincronizarEvaluacionPedagogica = async ({ instrumento, aplicacion,
   notasEstudiantes[aplicacion.estudianteId] = {
     ...notasPrevias,
     competencias,
-    fuenteInstrumentos: {
-      ...(notasPrevias.fuenteInstrumentos || {}),
-      [evaluacionId]: {
-        totalObtenido: estudianteConsolidado.totalObtenido,
-        totalMaximo: estudianteConsolidado.totalMaximo,
-        porcentaje: estudianteConsolidado.porcentaje,
-        instrumentos: estudianteConsolidado.instrumentos,
-        evidencias: evaluacionConAplicacion.evidencias,
-      },
-    },
+    // Sin `fuenteInstrumentos`: nadie lo leía y copiaba en cada estudiante las
+    // evidencias de todo el curso; con 35 estudiantes el registro se llenaba al
+    // tercer instrumento. Lo ya guardado se conserva (merge), no se borra aquí.
   };
 
   const evaluacionesInstrumentos = {
@@ -393,7 +388,11 @@ export const sincronizarEvaluacionPedagogica = async ({ instrumento, aplicacion,
     [evaluacionId]: evaluacionConAplicacion,
   };
 
-  await guardarRegistroCalificaciones({
+  return { notasEstudiantes, evaluacionesInstrumentos, evaluacionConAplicacion, estudianteConsolidado, evidencia, aspectoId };
+};
+
+const guardarRegistroConEvaluaciones = ({ instrumento, cursoIdRegistro, registroActual, notasEstudiantes, evaluacionesInstrumentos }) =>
+  guardarRegistroCalificaciones({
     cursoId: cursoIdRegistro,
     area: instrumento.area || registroActual.area || "",
     grado: instrumento.grado || registroActual.grado || "",
@@ -414,6 +413,21 @@ export const sincronizarEvaluacionPedagogica = async ({ instrumento, aplicacion,
       updatedAt: new Date().toISOString(),
     },
   });
+
+/**
+ * `evidenciaDelResultado` (F7): id de la evidencia que ya guardó la ruta nueva
+ * (evaluarYRegistrar: resultado → notas por indicador → evidencia). Con él, el
+ * puente no crea otra evidencia ni otra columna/nota de aspecto ni escribe la
+ * celda de la C.F. (sale de las notas por indicador); solo deja el resumen de
+ * la evaluación y el expediente.
+ */
+export const sincronizarEvaluacionPedagogica = async ({ instrumento, aplicacion, cursoId, evidenciaDelResultado = "" }) => {
+  const cursoIdRegistro = cursoId || instrumento.cursoId || "registro-general";
+  const leido = await obtenerRegistroCalificaciones(cursoIdRegistro).catch(() => ({ data: null }));
+  const registroActual = leido?.data || {};
+  const { notasEstudiantes, evaluacionesInstrumentos, evaluacionConAplicacion, estudianteConsolidado, evidencia, aspectoId } =
+    ponerEvaluacionEnRegistro(registroActual, { instrumento, aplicacion, cursoIdRegistro, evidenciaDelResultado });
+  await guardarRegistroConEvaluaciones({ instrumento, cursoIdRegistro, registroActual, notasEstudiantes, evaluacionesInstrumentos });
 
   // F7: la ruta nueva ya guardó evidencia y notas por indicador; solo el expediente
   if (evidenciaDelResultado) {
@@ -480,4 +494,50 @@ export const sincronizarEvaluacionPedagogica = async ({ instrumento, aplicacion,
     evidencia,
     registro: notasEstudiantes[aplicacion.estudianteId],
   };
+};
+
+/**
+ * El puente de arriba para un curso completo (ruta nueva, F7): lee el registro una
+ * vez, pone a todos los estudiantes y lo guarda una vez; los expedientes van en lotes.
+ * Nunca falla en silencio: devuelve `avisos` con lo que no se guardó.
+ * @param {Array} evaluados  [{ aplicacion, evidenciaDelResultado }]
+ * @returns {{ avisos: string[] }}
+ */
+export const sincronizarEvaluacionesPedagogicas = async ({ instrumento, evaluados = [], cursoId }) => {
+  if (!evaluados.length) return { avisos: [] };
+  const avisos = [];
+  const cursoIdRegistro = cursoId || instrumento.cursoId || "registro-general";
+  let leido;
+  try {
+    leido = await obtenerRegistroCalificaciones(cursoIdRegistro);
+  } catch (error) {
+    // Sin leerlo, guardarlo pisaría la asistencia y las observaciones del curso
+    return { avisos: [`no se pudo leer el registro del curso (${error.message}); su resumen y los expedientes no se actualizaron`] };
+  }
+  const registroActual = leido?.data || {};
+  let acumulado = registroActual;
+  const expedientes = [];
+  for (const { aplicacion, evidenciaDelResultado } of evaluados) {
+    const r = ponerEvaluacionEnRegistro(acumulado, { instrumento, aplicacion, cursoIdRegistro, evidenciaDelResultado });
+    acumulado = { ...acumulado, notasEstudiantes: r.notasEstudiantes, evaluacionesInstrumentos: r.evaluacionesInstrumentos };
+    expedientes.push({ evidencia: r.evidencia, instrumento, registroResumen: r.estudianteConsolidado });
+  }
+  try {
+    await guardarRegistroConEvaluaciones({
+      instrumento, cursoIdRegistro, registroActual,
+      notasEstudiantes: acumulado.notasEstudiantes, evaluacionesInstrumentos: acumulado.evaluacionesInstrumentos,
+    });
+  } catch (error) {
+    avisos.push(`el resumen del registro del curso no se guardó: ${error.message}`);
+  }
+  if (!auth?.currentUser || !db) return { avisos };
+  try {
+    const preparados = (await Promise.all(expedientes.map(prepararExpedienteConEvidencia))).filter(Boolean);
+    for (const lote of repartirEnLotes(preparados.map((escritura) => ({ escrituras: [escritura] })))) {
+      await ponerEnLote(writeBatch(db), lote.flatMap((g) => g.escrituras)).commit();
+    }
+  } catch (error) {
+    avisos.push(`el expediente de los estudiantes no se actualizó: ${error.message}`);
+  }
+  return { avisos };
 };

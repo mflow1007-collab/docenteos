@@ -27,7 +27,6 @@ import {
   serverTimestamp,
   setDoc,
   where,
-  writeBatch,
 } from "firebase/firestore";
 import { db, auth, guardarRegistroAspectoDesdeInstrumento } from "../firebase.js";
 import {
@@ -463,14 +462,15 @@ export const obtenerInstrumentosPorClase = async (planificacionId, claseId) => {
 // ─── Fase 4 — Resultados por estudiante ──────────────────────────────────────
 
 /**
- * Guarda el resultado de un instrumento para un estudiante.
+ * El resultado de un instrumento para un estudiante y sus escrituras, SIN escribir:
+ * evaluarYRegistrar guarda a todo el curso por lotes.
  * Estados: "evaluado" (con puntaje), "pendiente" (sin puntaje, NO cuenta 0),
  * "no_entrego" (sin puntaje: pendiente hasta que el docente decida, decisión 3).
  *
  * Escribe además una marca de aplicación mínima en el instrumento (usos,
  * status activo) en el MISMO batch para no dejar estados a medias.
  */
-export const guardarResultadoInstrumento = async ({
+export const prepararResultadoInstrumento = ({
   instrumento,
   estudianteId,
   estudianteNombre = "",
@@ -496,15 +496,14 @@ export const guardarResultadoInstrumento = async ({
   });
   resultado.fechaEvaluacion = fechaEvaluacion;
 
-  const batch = writeBatch(db);
-  batch.set(refResultado(resultado.resultadoId), {
+  const escrituras = [[refResultado(resultado.resultadoId), {
     ...resultado,
     uid: uid(),
     actualizadoEn: serverTimestamp(),
-  }, { merge: true });
+  }, { merge: true }]];
 
   const instrumentoId = String(instrumento.id || instrumento.instrumentoId);
-  batch.set(refInstrumento(instrumentoId), {
+  const delInstrumento = [refInstrumento(instrumentoId), {
     // Identidad mínima: si el instrumento venía del plan (efímero, Modo Aula)
     // el doc queda completo y visible en la página de Instrumentos.
     id: instrumentoId,
@@ -529,10 +528,9 @@ export const guardarResultadoInstrumento = async ({
       periodo: resultado.periodo,
     },
     updatedAt: serverTimestamp(),
-  }, { merge: true });
+  }, { merge: true }];
 
-  await batch.commit();
-  return resultado;
+  return { resultado, escrituras, delInstrumento };
 };
 
 export const obtenerResultadosPorInstrumento = async (instrumentoId) => {

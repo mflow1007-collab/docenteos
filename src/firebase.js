@@ -1011,7 +1011,8 @@ export const obtenerRegistroNotas = async (cursoId) => {
   }
 };
 
-export const guardarEvidenciaEstudiante = async (evidencia) => {
+/** Evidencia lista para guardar (dos documentos), sin escribirla: la usan el guardado suelto y el de curso completo. */
+export const prepararEvidenciaEstudiante = (evidencia) => {
   if (!evidencia?.cursoId) throw new Error("cursoId es obligatorio");
   if (!evidencia?.estudianteId) throw new Error("estudianteId es obligatorio");
   const evidenciaId = String(evidencia.evidenciaId || evidencia.id || normalizarTextoClave([
@@ -1030,17 +1031,15 @@ export const guardarEvidenciaEstudiante = async (evidencia) => {
     actualizadoEn: ahora,
   };
 
-  const localKey = evidenciasCursoKey(payload.cursoId);
-  const locales = leerMapaLocal(localKey);
-  guardarMapaLocal(localKey, { ...locales, [evidenciaId]: payload });
-
-  if (isFirebaseConfigured && auth && db && auth.currentUser) {
-    const uid = auth.currentUser.uid;
-    const refs = [
-      doc(db, "usuarios", uid, "cursos", String(payload.cursoId), "estudiantes", String(payload.estudianteId), "evidencias", evidenciaId),
-      doc(db, "usuarios", uid, "evidenciasPedagogicas", evidenciaId),
-    ];
-    await Promise.all(refs.map((ref) => setDoc(
+  if (!(isFirebaseConfigured && auth && db && auth.currentUser)) return { payload, escrituras: [] };
+  const uid = auth.currentUser.uid;
+  const refs = [
+    doc(db, "usuarios", uid, "cursos", String(payload.cursoId), "estudiantes", String(payload.estudianteId), "evidencias", evidenciaId),
+    doc(db, "usuarios", uid, "evidenciasPedagogicas", evidenciaId),
+  ];
+  return {
+    payload,
+    escrituras: refs.map((ref) => [
       ref,
       {
         ...payload,
@@ -1048,8 +1047,26 @@ export const guardarEvidenciaEstudiante = async (evidencia) => {
         uid,
         actualizadoEn: serverTimestamp(),
       },
-      { merge: true }
-    )));
+      { merge: true },
+    ]),
+  };
+};
+
+/** Copia local de varias evidencias: una sola lectura y escritura por curso. */
+export const guardarEvidenciasLocales = (payloads = []) => {
+  for (const cursoId of new Set(payloads.map((p) => String(p.cursoId)))) {
+    const localKey = evidenciasCursoKey(cursoId);
+    const nuevas = payloads.filter((p) => String(p.cursoId) === cursoId).map((p) => [p.evidenciaId, p]);
+    guardarMapaLocal(localKey, { ...leerMapaLocal(localKey), ...Object.fromEntries(nuevas) });
+  }
+};
+
+export const guardarEvidenciaEstudiante = async (evidencia) => {
+  const { payload, escrituras } = prepararEvidenciaEstudiante(evidencia);
+  guardarEvidenciasLocales([payload]);
+
+  if (escrituras.length) {
+    await Promise.all(escrituras.map(([ref, datos, opciones]) => setDoc(ref, datos, opciones)));
     return { success: true, mode: "firebase", data: payload };
   }
 

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { COMP_CODIGOS, COMP_DESCRIPCIONES, COMP_BLOQUES_MAP } from "../constants/registroCodigos.js";
+import { COMP_CODIGOS, COMP_DESCRIPCIONES } from "../constants/registroCodigos.js";
 import { obtenerCompetencias } from "../services/curriculumService.js";
 import { obtenerCompetenciasMallaCurso } from "../services/mallaCursoService.js";
 import {
@@ -11,8 +11,10 @@ import {
   obtenerInstrumentosFirestore,
   obtenerRegistroAspectos,
   obtenerRegistroCalificaciones,
+  obtenerPlanificacionesDetalladas,
   obtenerRegistroNotas,
 } from "../firebase";
+import { avisosGradoDelCurso } from "../services/planCurso.js";
 import { evidenciasVigentes, validarPonderacion } from "../services/hiloPedagogico.js";
 import { obtenerAvanceCurricular, obtenerResultadosCurso } from "../services/avanceCurricularService.js";
 import { obtenerActividadesPorCurso } from "../services/actividadesService.js";
@@ -27,6 +29,7 @@ import { escHtml } from "../utils/html.js";
 import { revisarListaEstudiantes } from "../utils/listaEstudiantes.js";
 import AvisoListaEstudiantes from "../components/AvisoListaEstudiantes.jsx";
 import { aplicarCeldasIndicadores, calcularResumenEstudiante, celdasDesdeIndicadores, normalizarNotasCompetencias } from "../utils/resumenCalificaciones.js";
+import { columnasDelRegistro, notasDelRegistro, notasEnBloques } from "../utils/bloquesCompetencia.js";
 import { depurarDatosLegado, idEstudiante, idsAmbiguosEstudiante, idsLegadoEstudiante } from "../utils/idEstudiante.js";
 import { useAuth } from "../context/AuthContext.jsx";
 import { AIService } from "../services/ai/AIService.js";
@@ -293,6 +296,7 @@ function RegistroPage({
         setCompetencias(comps.map((c) => ({
           id: c.id,
           nombre: c.descripcion || COMP_DESCRIPCIONES[c.id] || c.id,
+          competenciaFundamental: c.competenciaFundamental || c.fundamental || "",
           indicadoresLogro: c.indicadoresLogro || [],
           contenidos: c.contenidos || {},
         })));
@@ -307,6 +311,7 @@ function RegistroPage({
           setCompetencias(comps.map((c) => ({
             id: c.id,
             nombre: c.descripcion || COMP_DESCRIPCIONES[c.id] || c.id,
+            competenciaFundamental: c.competenciaFundamental || c.fundamental || "",
             indicadoresLogro: c.indicadoresLogro || [],
             contenidos: c.contenidos || {},
           })));
@@ -323,6 +328,28 @@ function RegistroPage({
   }, [curso?.id]);
   const [observaciones, setObservaciones] = useState({});
   const [notasEstudiantes, setNotasEstudiantes] = useState({});
+  // Planes atados a este curso que son de otro grado (se revisa al abrir, no solo al atar)
+  const [avisosGrado, setAvisosGrado] = useState({ lista: [], error: "" });
+  useEffect(() => {
+    let vivo = true;
+    setAvisosGrado({ lista: [], error: "" });
+    if (!curso?.id) return undefined;
+    obtenerPlanificacionesDetalladas()
+      .then((r) => { if (vivo) setAvisosGrado({ lista: avisosGradoDelCurso(r?.data || [], curso), error: r?.success === false ? "error de lectura" : "" }); })
+      .catch((e) => { if (vivo) setAvisosGrado({ lista: [], error: e?.message || "error de lectura" }); });
+    return () => { vivo = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- el curso cambia junto con su id
+  }, [curso?.id]);
+  // Columnas de calificación = bloques del registro oficial (Secundaria). Las notas
+  // guardadas con una columna por competencia se unen conservando lo que había.
+  const registroColumnas = useMemo(
+    () => columnasDelRegistro(competencias, { nivel: curso?.nivel || "Secundaria", area: curso?.area || curso?.asignatura || "" }),
+    [competencias, curso?.nivel, curso?.area, curso?.asignatura]
+  );
+  const notasBloques = useMemo(
+    () => Object.fromEntries(Object.entries(notasEstudiantes).map(([id, notas]) => [id, notasEnBloques(notas, registroColumnas)])),
+    [notasEstudiantes, registroColumnas]
+  );
   const [evaluacionesInstrumentos, setEvaluacionesInstrumentos] = useState({});
   const [registroAspectos, setRegistroAspectos] = useState([]);
   const [registroNotas, setRegistroNotas] = useState({});
@@ -434,12 +461,12 @@ function RegistroPage({
     seccion,
     anioEscolar,
     nivel: "secundaria",
-    notasEstudiantes,
+    notasEstudiantes: notasBloques,
     asistencia,
     observaciones,
     evaluacionesInstrumentos,
     updatedAt: new Date().toISOString(),
-  }), [cursoId, area, grado, seccion, anioEscolar, notasEstudiantes, asistencia, observaciones, evaluacionesInstrumentos]);
+  }), [cursoId, area, grado, seccion, anioEscolar, notasBloques, asistencia, observaciones, evaluacionesInstrumentos]);
 
   const guardarBorradorLocal = useCallback(() => {
     if (!cursoId) return;
@@ -589,23 +616,24 @@ function RegistroPage({
   }, [cursoId, registroCargadoRef, guardarBorradorLocal]);
 
   const codigosComp = useMemo(() => {
+    if (registroColumnas.agrupadas) return registroColumnas.columnas.map((col) => col.id);
     const desdeCompetencias = competencias.map((comp) => comp.id).filter(Boolean);
     return desdeCompetencias.length > 0
       ? desdeCompetencias
       : (COMP_CODIGOS[area] || ["CE-1","CE-2","CE-3","CE-4"]);
-  }, [competencias, area]);
+  }, [competencias, area, registroColumnas]);
   const cantidadCompetencias = codigosComp.length;
   const calendarioMesActivo = useMemo(
     () => crearCalendarioMes(mesActivo, anioEscolar),
     [mesActivo, anioEscolar]
   );
 
-  const getNotasEstudiante = (id) => normalizarNotasCompetencias(notasEstudiantes[id], cantidadCompetencias);
+  const getNotasEstudiante = (id) => normalizarNotasCompetencias(notasBloques[id], cantidadCompetencias);
 
   const actualizarNotaEstudiante = (estId, compIdx, periodoIdx, campo, valor) => {
     estudiantesModificadosRef.current.add(estId);
     setNotasEstudiantes((prev) => {
-      const actual = normalizarNotasCompetencias(prev[estId], cantidadCompetencias);
+      const actual = normalizarNotasCompetencias(notasDelRegistro(prev[estId], registroColumnas), cantidadCompetencias);
       return {
         ...prev,
         [estId]: {
@@ -630,7 +658,7 @@ function RegistroPage({
   const aceptarCalculoCelda = (estId, compIdx, periodoIdx) => {
     estudiantesModificadosRef.current.add(estId);
     setNotasEstudiantes((prev) => {
-      const actual = normalizarNotasCompetencias(prev[estId], cantidadCompetencias);
+      const actual = normalizarNotasCompetencias(notasDelRegistro(prev[estId], registroColumnas), cantidadCompetencias);
       return {
         ...prev,
         [estId]: {
@@ -656,7 +684,7 @@ function RegistroPage({
     const porEstudiante = estudiantes.map((est, i) => {
       const { resultados } = depurarDatosLegado({ resultados: resultadosCurso.lista }, idsAmbiguosEstudiante(est, i));
       const r = celdasDesdeIndicadores({
-        competencias, aspectos: registroAspectos, instrumentos: instrumentosCurso, resultados,
+        competencias: registroColumnas.columnas, aspectos: registroAspectos, instrumentos: instrumentosCurso, resultados,
         notas: notasLista, ids: [est.id, ...idsLegadoEstudiante(est, i, { cursoId })], nivel: curso?.nivel || "Secundaria",
       });
       r.sinCompetencia.forEach((c) => sinCompetencia.add(c));
@@ -667,7 +695,7 @@ function RegistroPage({
     setNotasEstudiantes((prev) => {
       const next = { ...prev };
       for (const [estId, celdas] of porEstudiante) {
-        const r = aplicarCeldasIndicadores(prev[estId], celdas, cantidadCompetencias);
+        const r = aplicarCeldasIndicadores(notasDelRegistro(prev[estId], registroColumnas), celdas, cantidadCompetencias);
         if (!r.cambios) continue;
         cambios += r.cambios;
         next[estId] = r.notas;
@@ -681,7 +709,7 @@ function RegistroPage({
   const actualizarExtraEstudiante = (estId, campo, valor) => {
     estudiantesModificadosRef.current.add(estId);
     setNotasEstudiantes((prev) => {
-      const actual = normalizarNotasCompetencias(prev[estId], cantidadCompetencias);
+      const actual = normalizarNotasCompetencias(notasDelRegistro(prev[estId], registroColumnas), cantidadCompetencias);
       return { ...prev, [estId]: { ...actual, [campo]: valor } };
     });
   };
@@ -746,7 +774,7 @@ function RegistroPage({
     // (notasEstudiantes, cantidadCompetencias) ya están listadas; incluirla
     // recalcularía el memo en cada render sin cambio de datos.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [asistencia, notasEstudiantes, estudiantes, cantidadCompetencias]);
+  }, [asistencia, notasBloques, estudiantes, cantidadCompetencias]);
 
   const actualizarAsistencia = (estudianteId, mes, semanaIdx, diaIdx, valor) => {
     setAsistencia((prev) =>
@@ -1034,7 +1062,7 @@ function RegistroPage({
         seccion,
         anioEscolar,
         nivel: "secundaria",
-        notasEstudiantes,
+        notasEstudiantes: notasBloques,
         asistencia,
         observaciones,
         evaluacionesInstrumentos,
@@ -1047,7 +1075,7 @@ function RegistroPage({
       estudiantesModificadosRef.current = new Set();
       escribirExpedienteDesdeRegistro({
         estudiantes,
-        notasEstudiantes,
+        notasEstudiantes: notasBloques,
         asistencia,
         observaciones,
         cursoId,
@@ -1196,7 +1224,7 @@ function RegistroPage({
   const exportarPDF = () => {
     const compHeaders = codigosComp
       .map((cod, ci) => {
-        const desc = competencias[ci]?.nombre || COMP_DESCRIPCIONES[cod] || cod
+        const desc = registroColumnas.columnas[ci]?.codigos.map((c) => c.nombre).join(" ") || COMP_DESCRIPCIONES[cod] || cod
         const descCorta = desc.length > 80 ? desc.slice(0, 78) + "…" : desc
         return `<th colspan="8" class="comp-h c${ci + 1}-h">
           <div class="comp-cod">${cod}</div>
@@ -1398,6 +1426,14 @@ function RegistroPage({
 
       <AvisoListaEstudiantes mensaje={revisarListaEstudiantes({ ...curso, estudiantesDetalle: estudiantes }).mensaje} />
 
+      {/* Plan de otro grado atado a este curso: sus notas no llegan a la C.F. (misma regla que Modo Aula) */}
+      {(avisosGrado.lista.length > 0 || avisosGrado.error) && (
+        <div role="alert" style={{ margin: "0 0 12px", padding: "14px 18px", background: "#fef2f2", border: "2px solid #dc2626", borderRadius: 12, color: "#991b1b", fontSize: 14, fontWeight: 800, display: "grid", gap: 6 }}>
+          {avisosGrado.lista.map((texto) => <span key={texto}>⛔ {texto}</span>)}
+          {avisosGrado.error && <span>⚠️ No se pudo comprobar el grado de las planificaciones de este curso ({avisosGrado.error}).</span>}
+        </div>
+      )}
+
       {/* ETAPA C — recordatorio de entrega de Reportes de Evaluación (afiche
           oficial MINERD): visible solo en la ventana previa a la fecha */}
       {(() => {
@@ -1433,7 +1469,7 @@ function RegistroPage({
 
       {/* F7 — de dónde sale la C.F.: notas por indicador → competencia de la malla × período */}
       {(tabActiva === "Resumen" || tabActiva === "Calificaciones") && (() => {
-        const desactualizadas = Object.values(notasEstudiantes).reduce((n, notas) => n + (notas?.competencias || [])
+        const desactualizadas = Object.values(notasBloques).reduce((n, notas) => n + (notas?.competencias || [])
           .reduce((m, comp) => m + (comp?.periodos || []).filter((per) => per?.desactualizado).length, 0), 0);
         const caja = { margin: "0 0 12px", padding: "10px 16px", borderRadius: 10, fontSize: 13 };
         if (mallaCompetencias.estado === "cargando") return null;
@@ -1446,7 +1482,8 @@ function RegistroPage({
         }
         return (
           <div style={{ ...caja, background: "#f5f3ff", border: "1px solid #ddd6fe", color: "#4c1d95" }}>
-            <strong>C.F. desde las notas por indicador</strong> · columnas = competencias de la malla ({mallaCompetencias.fuente}); cada nota va al período por la fecha en que se evaluó. Lo que escribiste a mano no se cambia: si el cálculo da otro número verás «⚠️» en la celda.
+            <strong>C.F. desde las notas por indicador</strong> · columnas = {registroColumnas.agrupadas ? "bloques de competencias del registro oficial" : "competencias de la malla"} ({mallaCompetencias.fuente}); cada nota va al período por la fecha en que se evaluó. Lo que escribiste a mano no se cambia: si el cálculo da otro número verás «⚠️» en la celda.
+            {registroColumnas.motivo && <div style={{ fontWeight: 700, color: "#b91c1c" }}>Las competencias no se pudieron unir en los bloques del registro: {registroColumnas.motivo}.</div>}
             {resultadosCurso.error && <div style={{ color: "#b91c1c", fontWeight: 700 }}>No se pudieron leer los resultados ({resultadosCurso.error}): la C.F. no se recalculó.</div>}
             {desactualizadas > 0 && <div style={{ fontWeight: 700, color: "#b45309" }}>{desactualizadas} celda{desactualizadas === 1 ? "" : "s"} con nota a mano distinta del cálculo.</div>}
             {avisoCF?.sinCompetencia?.length > 0 && <div style={{ fontWeight: 700, color: "#b91c1c" }}>Indicadores que no están en la malla (no cuentan): {avisoCF.sinCompetencia.join(", ")}.</div>}
@@ -1950,7 +1987,7 @@ function RegistroPage({
                     competencias.map((comp, ci) => (
                       <tr key={`${per}-${comp.id || ci}`}>
                         <td className="curriculo-td-ce">
-                          <strong>{codigosComp[ci] || comp.id || `CE-${ci + 1}`}</strong>
+                          <strong>{comp.id || `CE-${ci + 1}`}</strong>
                         </td>
                         <td className="curriculo-td-il">
                           <strong>{comp.nombre || `Competencia ${ci + 1}`}</strong>
@@ -2329,13 +2366,13 @@ function RegistroPage({
           </tr>
           <tr>
             {codigosComp.map((codigo, ci) => {
-              const bloqueCodigos = COMP_BLOQUES_MAP[codigo] || [codigo];
+              const enColumna = registroColumnas.columnas[ci]?.codigos || [{ codigo, nombre: COMP_DESCRIPCIONES[codigo] || codigo }];
               return (
                 <th key={`ch-${ci}`} colSpan={8} className={`rg-th rg-th-comp rg-comp-${ci + 1}`}>
-                  {bloqueCodigos.map((cod) => (
-                    <div key={cod} className="rg-grupo-item">
-                      <span className="rg-comp-code">{cod}- </span>
-                      <span className="rg-comp-name">{COMP_DESCRIPCIONES[cod] || cod}</span>
+                  {enColumna.map((c) => (
+                    <div key={c.codigo} className="rg-grupo-item">
+                      <span className="rg-comp-code">{c.codigo}- </span>
+                      <span className="rg-comp-name">{c.nombre || c.codigo}</span>
                     </div>
                   ))}
                 </th>

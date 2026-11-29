@@ -12,17 +12,20 @@
 
 import { obtenerPlanificacionesDetalladas } from "../firebase.js";
 import { backfillCapaCurricular, obtenerPlanificacionActiva, vincularPlanificacionACurso } from "./planificacionDataService.js";
-import { corregirFechasCapa, fechaLocalISO, obtenerClaseDeHoy } from "./hiloPedagogico.js";
+import { corregirFechasCapa, fechaLocalISO, instrumentosConElAplicado, obtenerClaseDeHoy } from "./hiloPedagogico.js";
 import { claseParaMostrar } from "../utils/horaExtra.js";
 import {
-  guardarResultadoInstrumento,
+  prepararResultadoInstrumento,
   obtenerInstrumentosPorPlanificacion,
   obtenerInstrumentosPorClase,
   obtenerResultadosPorPlanificacion,
 } from "./instrumentosService.js";
-import { actualizarRegistroDesdeResultadoInstrumento } from "./registroService.js";
-import { crearEvidenciaDesdeResultado } from "./evidenciasService.js";
-import { sincronizarEvaluacionPedagogica } from "./nucleoPedagogicoService.js";
+import { obtenerAspectosPorPlanificacion, prepararNotasDeResultado } from "./registroService.js";
+import { prepararEvidenciaDeResultado, retirarEvidenciaDeResultado } from "./evidenciasService.js";
+import { sincronizarEvaluacionesPedagogicas } from "./nucleoPedagogicoService.js";
+import { ponerEnLote, repartirEnLotes } from "../utils/lotesFirestore.js";
+import { writeBatch } from "firebase/firestore";
+import { db, guardarEvidenciasLocales } from "../firebase.js";
 
 /**
  * Garantiza que un plan guardado tenga capa curricular (backfill lazy,
@@ -115,15 +118,19 @@ export const obtenerInstrumentosDelDia = (planificacionId, claseId) =>
  * FASE 7 — "Evaluar y registrar": califica uno o varios estudiantes con un
  * instrumento y dispara todo el hilo. Por estudiante:
  *
- *   1. guardarResultadoInstrumento      (F4 — fuente de verdad)
- *   2. actualizarRegistroDesdeResultado (F5 — regla 12, nunca pisa ajustes)
- *   3. crearEvidenciaDesdeResultado     (F8 — banco de evidencias)
- *   4. sincronizarEvaluacionPedagogica  (puente legacy: resumen de la
+ *   1. prepararResultadoInstrumento     (F4 — fuente de verdad)
+ *   2. prepararNotasDeResultado         (F5 — regla 12, nunca pisa ajustes)
+ *   3. prepararEvidenciaDeResultado     (F8 — banco de evidencias)
+ *   4. sincronizarEvaluacionesPedagogicas (puente legacy: resumen de la
  *      evaluación + expediente; F7: ya no crea otra evidencia ni escribe la
  *      celda de la C.F., que sale de las notas por indicador)
  *
- * Nunca falla silenciosamente: devuelve { exitosos, errores } con mensajes
- * claros por estudiante.
+ * Nunca falla silenciosamente: devuelve { exitosos, errores, avisos }: errores por
+ * estudiante y avisos de lo que no se guardó fuera de las notas (resumen, expediente).
+ *
+ * Etapa B: lee una sola vez y escribe el curso por lotes (antes, unas 10
+ * operaciones seguidas por estudiante). Lo de un estudiante se guarda entero o no
+ * se guarda; un dato inválido solo detiene al suyo.
  *
  * @param {object} params
  *   - instrumento: doc de usuarios/{uid}/instrumentos (con capa: indicadorIds…)
@@ -141,18 +148,39 @@ export const evaluarYRegistrar = async ({ instrumento, aplicaciones = [], claseT
 
   // Cargar una sola vez el contexto del plan para las consolidaciones
   const planificacionId = instrumento.planificacionId || "";
-  const [instrumentosPlan, resultadosPlan] = planificacionId
-    ? await Promise.all([
-        obtenerInstrumentosPorPlanificacion(planificacionId).catch(() => [instrumento]),
-        obtenerResultadosPorPlanificacion(planificacionId).catch(() => []),
-      ])
-    : [[instrumento], []];
+  let instrumentosPlan = [];
+  let resultadosPlan = [];
+  let aspectosPlan = [];
+  if (planificacionId) {
+    try {
+      [instrumentosPlan, resultadosPlan, aspectosPlan] = await Promise.all([
+        obtenerInstrumentosPorPlanificacion(planificacionId),
+        obtenerResultadosPorPlanificacion(planificacionId),
+        instrumento.cursoId ? obtenerAspectosPorPlanificacion(instrumento.cursoId, planificacionId) : [],
+      ]);
+    } catch (error) {
+      // Sin las notas anteriores, la nueva las reemplazaría en el Registro
+      return {
+        exitosos: [],
+        errores: aplicaciones.map((aplicacion) => ({
+          estudianteId: aplicacion.estudianteId,
+          mensaje: `No se pudieron leer las notas anteriores del plan (${error.message}). La nota no se guardó; intenta otra vez.`,
+        })),
+      };
+    }
+  }
+  instrumentosPlan = instrumentosConElAplicado(instrumentosPlan, instrumento);
 
-  for (const aplicacion of aplicaciones) {
-    const nombre = aplicacion.estudianteNombre || aplicacion.estudianteId;
+  const fallo = (aplicacion, error) => errores.push({
+    estudianteId: aplicacion.estudianteId,
+    mensaje: `No se pudo registrar la evaluación de ${aplicacion.estudianteNombre || aplicacion.estudianteId}: ${error.message}`,
+  });
+
+  // Preparar a todos a la vez (leer y calcular), sin escribir todavía
+  const preparados = (await Promise.all(aplicaciones.map(async (aplicacion) => {
     try {
       // 1. Resultado (fuente de verdad)
-      const resultado = await guardarResultadoInstrumento({
+      const { resultado, escrituras, delInstrumento } = prepararResultadoInstrumento({
         instrumento,
         estudianteId: aplicacion.estudianteId,
         estudianteNombre: aplicacion.estudianteNombre || "",
@@ -163,54 +191,85 @@ export const evaluarYRegistrar = async ({ instrumento, aplicaciones = [], claseT
       });
 
       // 2. Mi Registro (regla 12) — con los resultados del estudiante al día
-      const resultadosEstudiante = [
-        ...resultadosPlan.filter((r) =>
-          String(r.estudianteId) === String(aplicacion.estudianteId) &&
-          r.resultadoId !== resultado.resultadoId
-        ),
-        resultado,
-      ];
-      const registro = await actualizarRegistroDesdeResultadoInstrumento(resultado, {
+      const registro = await prepararNotasDeResultado(resultado, {
         instrumentos: instrumentosPlan,
-        resultadosEstudiante,
+        resultadosEstudiante: [
+          ...resultadosPlan.filter((r) =>
+            String(r.estudianteId) === String(aplicacion.estudianteId) &&
+            r.resultadoId !== resultado.resultadoId
+          ),
+          resultado,
+        ],
+        aspectosPlan,
       });
 
       // 3. Evidencia vinculada (estudiante + curso + plan + clase + indicador + instrumento)
-      const evidencia = await crearEvidenciaDesdeResultado(resultado, { instrumento, claseTitulo });
+      const evidencia = prepararEvidenciaDeResultado(resultado, { instrumento, claseTitulo });
 
-      // 4. Puente legacy (celda por competencia/período + expediente) — regla 12 aplicada dentro
-      if (sincronizarLegacy && resultado.estado === "evaluado") {
-        await sincronizarEvaluacionPedagogica({
-          instrumento,
-          cursoId: resultado.cursoId,
-          // F7: sin segunda evidencia ni celda de la C.F. (sale de las notas por indicador)
-          evidenciaDelResultado: evidencia?.evidenciaId || evidencia?.id || "",
-          aplicacion: {
-            estudianteId: resultado.estudianteId,
-            estudiante: resultado.estudianteNombre || nombre,
-            fecha: resultado.fechaEvaluacion,
-            periodo: resultado.periodo,
-            puntosObtenidos: resultado.puntajeObtenido,
-            calificacionObtenida: resultado.puntajeObtenido,
-            valorMaximo: resultado.puntajeMaximo,
-            porcentajeObtenido: resultado.porcentaje,
-            observacion: resultado.observacionDocente,
-            indicadoresEvaluados: instrumento.indicadores || [],
-            detalle: { fuente: "evaluar-y-registrar", claseId: resultado.claseId },
-          },
-        }).catch((error) => {
-          console.warn(`[evaluarYRegistrar] Puente legacy falló para ${nombre}:`, error);
-        });
-      }
-
-      exitosos.push({ estudianteId: aplicacion.estudianteId, resultado, registro, evidencia });
+      const grupo = {
+        aplicacion, resultado, delInstrumento, evidencia: evidencia?.payload || null,
+        registro: { notas: registro.notas, desactualizadas: registro.desactualizadas },
+        escrituras: [...escrituras, ...registro.escrituras, ...(evidencia?.escrituras || [])],
+      };
+      // Si algo de este estudiante no es válido, falla solo él y no su lote
+      ponerEnLote(writeBatch(db), grupo.escrituras);
+      return grupo;
     } catch (error) {
-      errores.push({
-        estudianteId: aplicacion.estudianteId,
-        mensaje: `No se pudo registrar la evaluación de ${nombre}: ${error.message}`,
-      });
+      fallo(aplicacion, error);
+      return null;
+    }
+  }))).filter(Boolean);
+
+  // Escribir por lotes: lo de un estudiante va entero en el mismo lote
+  const guardados = [];
+  for (const lote of repartirEnLotes(preparados, { reservadas: 1 })) {
+    try {
+      await ponerEnLote(writeBatch(db), [...lote.flatMap((g) => g.escrituras), lote[lote.length - 1].delInstrumento]).commit();
+      guardados.push(...lote);
+    } catch (error) {
+      lote.forEach((g) => fallo(g.aplicacion, error));
     }
   }
+  guardarEvidenciasLocales(guardados.map((g) => g.evidencia).filter(Boolean));
 
-  return { exitosos, errores };
+  // Nota quitada (pendiente): su evidencia se retira, no se borra
+  await Promise.all(guardados.map(async (g) => {
+    try {
+      if (!g.evidencia) await retirarEvidenciaDeResultado(g.resultado);
+      exitosos.push({ estudianteId: g.aplicacion.estudianteId, resultado: g.resultado, registro: g.registro, evidencia: g.evidencia });
+    } catch (error) {
+      fallo(g.aplicacion, error);
+    }
+  }));
+
+  // 4. Puente legacy (resumen de la evaluación + expediente), una vez por curso.
+  // Las notas ya están guardadas; si esto falla se dice, no solo por consola.
+  const avisos = [];
+  const evaluados = guardados.filter((g) => g.resultado.estado === "evaluado");
+  if (sincronizarLegacy && evaluados.length) {
+    const legado = await sincronizarEvaluacionesPedagogicas({
+      instrumento,
+      cursoId: evaluados[0].resultado.cursoId,
+      evaluados: evaluados.map(({ aplicacion, resultado, evidencia }) => ({
+        // F7: sin segunda evidencia ni celda de la C.F. (sale de las notas por indicador)
+        evidenciaDelResultado: evidencia?.evidenciaId || evidencia?.id || "",
+        aplicacion: {
+          estudianteId: resultado.estudianteId,
+          estudiante: resultado.estudianteNombre || aplicacion.estudianteNombre || aplicacion.estudianteId,
+          fecha: resultado.fechaEvaluacion,
+          periodo: resultado.periodo,
+          puntosObtenidos: resultado.puntajeObtenido,
+          calificacionObtenida: resultado.puntajeObtenido,
+          valorMaximo: resultado.puntajeMaximo,
+          porcentajeObtenido: resultado.porcentaje,
+          observacion: resultado.observacionDocente,
+          indicadoresEvaluados: instrumento.indicadores || [],
+          detalle: { fuente: "evaluar-y-registrar", claseId: resultado.claseId },
+        },
+      })),
+    }).catch((error) => ({ avisos: [`el resumen del registro no se guardó: ${error.message}`] }));
+    avisos.push(...(legado?.avisos || []));
+  }
+
+  return { exitosos, errores, avisos };
 };

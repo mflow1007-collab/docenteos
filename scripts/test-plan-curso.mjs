@@ -58,7 +58,7 @@ const aula = (plan, cursoActivo, lista = cursos) => resolverCursoDelAula({ plan,
 
 assert.equal(aula(planDe(meta2doA, curso2doA.id), curso2doB).curso.id, curso2doA.id);
 assert.match(aula(planDe(meta2doA, curso2doA.id), curso2doB).aviso, /van a 2do Secundaria A/);
-assert.deepEqual(aula(planDe(meta2doA, curso2doA.id), curso2doA), { curso: curso2doA, aviso: "" });
+assert.deepEqual(aula(planDe(meta2doA, curso2doA.id), curso2doA), { curso: curso2doA, aviso: "", avisoGrado: "" });
 console.log("✓ manda el curso del plan aunque el activo sea otro, y se avisa");
 assert.equal(aula(planDe(meta2doA, "borrado"), curso2doA).curso, null);
 assert.match(aula(planDe(meta2doA, "borrado"), curso2doA).aviso, /ya no existe/);
@@ -73,6 +73,24 @@ assert.match(aula(planDe({ ...meta2doA, seccion: "B" }, curso2doA.id), curso2doA
 assert.equal(aula(planDe({ ...meta2doA, seccion: "B" }, curso2doA.id), curso2doA).curso.id, curso2doA.id, "se reporta, no se autocorrige");
 assert.deepEqual(aula(planDe(meta2doA, curso2doA.id), null, []), { curso: null, aviso: "" }, "cursos aún sin cargar");
 console.log("✓ plan atado a otra sección: se reporta, no se autocorrige");
+
+// Aviso de grado (César, 2026-11-29): un plan de 1ro B quedó atado al curso 2do A
+// (el curso era 1ro A cuando se ató y luego se editó). Se revisa al abrir, no solo al atar.
+const { avisoGradoPlanCurso, avisosGradoDelCurso } = await import("../src/services/planCurso.js");
+const curso2doANuevo = { id: "curso-nuevo", nombre: "2do Secundaria A", seccion: "A", area: "Inglés", estudiantesDetalle: [{ id: "e1", nombre: "X", grado: "1ro Secundaria" }] };
+const plan1roB = { id: "p1", cursoId: "curso-nuevo", contenido: { metadatos: { grado: "1ro Secundaria", seccion: "B", asignatura: "Inglés", titulo: "Vida y comunidad escolar" } }, capaCurricular: { clases: [] } };
+const conGrado = aula(plan1roB, curso2doANuevo, [curso2doANuevo]);
+assert.match(conGrado.avisoGrado, /es de 1ro Secundaria, pero está atada a 2do Secundaria A/);
+assert.match(conGrado.avisoGrado, /no llegarán a la C\.F\./);
+assert.match(conGrado.aviso, /dice sección B/, "el de sección sigue aparte");
+assert.equal(avisoGradoPlanCurso(planDe(meta2doA, "curso-nuevo"), curso2doANuevo), "", "mismo grado: sin aviso");
+assert.equal(avisoGradoPlanCurso(planDe({ ...meta2doA, grado: "" }), curso2doANuevo), "", "plan sin grado: no se puede comparar");
+assert.equal(avisoGradoPlanCurso(planDe(meta2doA), { id: "c", nombre: "Inglés A", grado: "2do Secundaria" }), "", "el campo grado del curso también vale");
+assert.equal(avisoGradoPlanCurso(planDe(meta2doA), { ...curso2doANuevo, nombre: "1ro Secundaria A" }), avisoGradoPlanCurso(planDe(meta2doA), { ...curso2doANuevo, nombre: "1ro Secundaria A", estudiantesDetalle: [] }), "el grado de los estudiantes no cuenta");
+assert.notEqual(avisoGradoPlanCurso(planDe(meta2doA), { ...curso2doANuevo, nombre: "1ro Secundaria A" }), "");
+assert.equal(aula(planDe(meta2doA, curso2doA.id), curso2doA).avisoGrado, "", "plan y curso del mismo grado");
+assert.equal(avisosGradoDelCurso([plan1roB, planDe(meta2doA, "curso-nuevo"), { ...plan1roB, id: "p2", cursoId: "otro" }, { ...plan1roB, id: "p3", capaCurricular: { estado: "archivada" } }], curso2doANuevo).length, 1, "solo los activos atados a este curso");
+console.log("✓ plan de otro grado atado al curso: aviso propio, en Modo Aula y en Mi Registro");
 
 // Etapa 3 + hora extra: la clase que se muestra sale del curso DEL PLAN. Si A ya
 // dio la clase 1, con B activo no vuelve a salir (antes miraba el curso activo).

@@ -19,6 +19,7 @@ import { CALENDARIOS_ESCOLARES, calendarioParaFecha, proximaEntregaReportes } fr
 import {
   aplicarCeldasIndicadores, calcularResumenEstudiante, celdasDesdeIndicadores, normalizarNotasCompetencias, notasConCalculoAceptado,
 } from "../utils/resumenCalificaciones.js";
+import { columnasDelRegistro, notasDelRegistro } from "../utils/bloquesCompetencia.js";
 import { escHtml } from "../utils/html.js";
 import { depurarDatosLegado } from "../utils/idEstudiante.js";
 
@@ -71,12 +72,15 @@ export const notasPorIndicador = ({ aspectos = [], notas = [], ids = [] } = {}) 
 export const cfDelRegistro = ({ registroCalificaciones = null, ids = [], indicadores = null } = {}) => {
   const propio = String(ids.filter(Boolean)[0] || "");
   const guardadas = registroCalificaciones?.notasEstudiantes?.[propio] || null;
-  const competencias = indicadores?.competencias || [];
+  // Mismas columnas que el Registro: los bloques de competencias del registro oficial
+  const registro = columnasDelRegistro(indicadores?.competencias || [], { nivel: indicadores?.nivel, area: indicadores?.area });
+  const competencias = registro.columnas;
   let notas = guardadas;
   if (competencias.length) {
-    const { celdas } = celdasDesdeIndicadores({ ...indicadores, ids });
-    const cantidad = Math.max(competencias.length, guardadas?.competencias?.length || 0);
-    notas = aplicarCeldasIndicadores(guardadas, celdas, cantidad).notas;
+    const { celdas } = celdasDesdeIndicadores({ ...indicadores, competencias, ids });
+    const previas = notasDelRegistro(guardadas, registro);
+    const cantidad = Math.max(competencias.length, previas?.competencias?.length || 0);
+    notas = aplicarCeldasIndicadores(previas, celdas, cantidad).notas;
   }
   if (!notas) return null;
   const normalizadas = normalizarNotasCompetencias(notas, notas?.competencias?.length || 4);
@@ -146,7 +150,7 @@ export const construirInformeFamilia = ({
   const puedeCalcular = competencias.length && !errores.registro && !errores.resultados && !errores.instrumentos;
   const cf = errores.calificaciones ? null : cfDelRegistro({
     registroCalificaciones, ids,
-    indicadores: puedeCalcular ? { competencias, aspectos, instrumentos, resultados, notas, nivel } : null,
+    indicadores: puedeCalcular ? { competencias, aspectos, instrumentos, resultados, notas, nivel, area: asignatura } : null,
   });
   const promedioIndicadores = indicadores.length
     ? Math.round(indicadores.reduce((s, i) => s + (i.porcentaje ?? 0), 0) / indicadores.length)

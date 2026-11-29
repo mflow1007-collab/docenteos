@@ -1014,11 +1014,14 @@ function InstrumentosPage({
       });
       if (resultadoHilo?.errores?.length) {
         setMensaje({ tipo: "error", texto: resultadoHilo.errores[0].mensaje });
+      } else if (resultadoHilo?.avisos?.length) {
+        setMensaje({ tipo: "error", texto: `La evaluación y la nota se guardaron, pero ${resultadoHilo.avisos.join("; ")}.` });
       } else {
         setMensaje({ tipo: "success", texto: "Evaluación guardada, evidencia creada y Registro actualizado." });
       }
       setModal(null);
-      setTimeout(() => setMensaje(null), 2500);
+      // Un aviso de lo que no se guardó se queda más tiempo a la vista
+      setTimeout(() => setMensaje(null), resultadoHilo?.avisos?.length ? 10000 : 2500);
     } catch (error) {
       console.error("[Instrumentos] Error al guardar aplicación:", error);
       setMensaje({ tipo: "error", texto: `No se pudo guardar la evaluación: ${error.message || "revisa la conexión."}` });
