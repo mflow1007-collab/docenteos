@@ -27,10 +27,32 @@ export const mismaMateria = (plan, curso) =>
   puntuarCursoParaPlan({ ...metaDe(plan), seccion: "" }, curso) >= UMBRAL_CURSO_PLAN;
 
 /**
+ * Aviso si el plan es de OTRO GRADO que el curso al que está atado. Rompe la C.F.:
+ * sus indicadores no son de la malla del curso y ninguna nota llega. La regla es la
+ * misma que ata un plan a un curso (puntuarCursoParaPlan: el grado del plan dentro
+ * del grado o el nombre del curso); el curso no guarda el grado aparte y el de sus
+ * estudiantes no cuenta. "" si coincide o el plan no declara grado.
+ */
+export const avisoGradoPlanCurso = (plan, curso) => {
+  const gradoPlan = String(metaDe(plan).grado || "").trim();
+  if (!gradoPlan || !curso) return "";
+  if (puntuarCursoParaPlan({ grado: gradoPlan }, curso) > 0) return "";
+  const titulo = String(metaDe(plan).titulo || metaDe(plan).tema || "").trim();
+  return `La planificación${titulo ? ` «${titulo}»` : ""} es de ${gradoPlan}, pero está atada a ${nombreCurso(curso)}. `
+    + "Sus indicadores no son de la malla de este curso: las notas que pongas con ella no llegarán a la C.F. No pongas notas hasta corregirlo.";
+};
+
+/** Avisos de grado de los planes activos atados a un curso (encabezado de Mi Registro). */
+export const avisosGradoDelCurso = (planes = [], curso = null) => (curso?.id
+  ? planes.filter((p) => activo(p) && cursoIdDePlan(p) === String(curso.id)).map((p) => avisoGradoPlanCurso(p, curso)).filter(Boolean)
+  : []);
+
+/**
  * Curso con el que se trabaja en el aula. Manda el del plan; sin curso, solo
  * uno que encaje (grado, asignatura y sección). Si no hay, null y el motivo:
  * nunca «el primero», porque ahí irían la lista y las notas.
- * @returns {{ curso: object|null, aviso: string }}
+ * @returns {{ curso: object|null, aviso: string, avisoGrado: string }}
+ *   `avisoGrado` va aparte: rompe la C.F. y se muestra más fuerte que el de sección.
  */
 export const resolverCursoDelAula = ({ plan = null, cursos = [], cursoActivo = null } = {}) => {
   if (!plan) return { curso: cursoActivo, aviso: "" };
@@ -48,7 +70,7 @@ export const resolverCursoDelAula = ({ plan = null, cursos = [], cursoActivo = n
     if (seccionPlan && seccionCurso && seccionPlan !== seccionCurso) {
       avisos.push(`La planificación dice sección ${metaDe(plan).seccion}, pero está atada a ${nombreCurso(curso)}. Revísala antes de poner notas.`);
     }
-    return { curso, aviso: avisos.join(" ") };
+    return { curso, aviso: avisos.join(" "), avisoGrado: avisoGradoPlanCurso(plan, curso) };
   }
   const encaja = (c) => puntuarCursoParaPlan(metaDe(plan), c) >= UMBRAL_CURSO_PLAN;
   if (cursoActivo && encaja(cursoActivo)) return { curso: cursoActivo, aviso: "" };

@@ -1295,7 +1295,7 @@ export default function ModoAulaPage({ cursos = [], cursoActivo = null, onIrA, o
 
   // ═══ DATOS DERIVADOS
   // Etapa 3: manda el curso del plan; sin curso claro, null (y se dice por qué)
-  const { curso: cursoParaAula, aviso: avisoCurso } = useMemo(
+  const { curso: cursoParaAula, aviso: avisoCurso, avisoGrado } = useMemo(
     () => resolverCursoDelAula({ plan: planActivo, cursos, cursoActivo }),
     [cursos, cursoActivo, planActivo]
   )
@@ -2133,6 +2133,15 @@ export default function ModoAulaPage({ cursos = [], cursoActivo = null, onIrA, o
       )}
 
       {/* ══ Etapa 3: de qué curso es el plan, cuando no es el activo o no está claro ══ */}
+      {/* Plan de otro grado: rompe la C.F., va antes y más fuerte que el de sección */}
+      {avisoGrado && (
+        <div role="alert" style={{
+          margin:'16px 24px 0', padding:'14px 18px', background:'#fef2f2',
+          border:'2px solid #dc2626', borderRadius:12, color:'#991b1b', fontSize:14, fontWeight:800,
+        }}>
+          ⛔ {avisoGrado}
+        </div>
+      )}
       {avisoCurso && (
         <div role="alert" style={{
           margin:'16px 24px 0', padding:'10px 18px', background:'#fffbeb',

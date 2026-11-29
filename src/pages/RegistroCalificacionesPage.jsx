@@ -11,8 +11,10 @@ import {
   obtenerInstrumentosFirestore,
   obtenerRegistroAspectos,
   obtenerRegistroCalificaciones,
+  obtenerPlanificacionesDetalladas,
   obtenerRegistroNotas,
 } from "../firebase";
+import { avisosGradoDelCurso } from "../services/planCurso.js";
 import { evidenciasVigentes, validarPonderacion } from "../services/hiloPedagogico.js";
 import { obtenerAvanceCurricular, obtenerResultadosCurso } from "../services/avanceCurricularService.js";
 import { obtenerActividadesPorCurso } from "../services/actividadesService.js";
@@ -323,6 +325,18 @@ function RegistroPage({
   }, [curso?.id]);
   const [observaciones, setObservaciones] = useState({});
   const [notasEstudiantes, setNotasEstudiantes] = useState({});
+  // Planes atados a este curso que son de otro grado (se revisa al abrir, no solo al atar)
+  const [avisosGrado, setAvisosGrado] = useState({ lista: [], error: "" });
+  useEffect(() => {
+    let vivo = true;
+    setAvisosGrado({ lista: [], error: "" });
+    if (!curso?.id) return undefined;
+    obtenerPlanificacionesDetalladas()
+      .then((r) => { if (vivo) setAvisosGrado({ lista: avisosGradoDelCurso(r?.data || [], curso), error: r?.success === false ? "error de lectura" : "" }); })
+      .catch((e) => { if (vivo) setAvisosGrado({ lista: [], error: e?.message || "error de lectura" }); });
+    return () => { vivo = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- el curso cambia junto con su id
+  }, [curso?.id]);
   const [evaluacionesInstrumentos, setEvaluacionesInstrumentos] = useState({});
   const [registroAspectos, setRegistroAspectos] = useState([]);
   const [registroNotas, setRegistroNotas] = useState({});
@@ -1397,6 +1411,14 @@ function RegistroPage({
       </section>
 
       <AvisoListaEstudiantes mensaje={revisarListaEstudiantes({ ...curso, estudiantesDetalle: estudiantes }).mensaje} />
+
+      {/* Plan de otro grado atado a este curso: sus notas no llegan a la C.F. (misma regla que Modo Aula) */}
+      {(avisosGrado.lista.length > 0 || avisosGrado.error) && (
+        <div role="alert" style={{ margin: "0 0 12px", padding: "14px 18px", background: "#fef2f2", border: "2px solid #dc2626", borderRadius: 12, color: "#991b1b", fontSize: 14, fontWeight: 800, display: "grid", gap: 6 }}>
+          {avisosGrado.lista.map((texto) => <span key={texto}>⛔ {texto}</span>)}
+          {avisosGrado.error && <span>⚠️ No se pudo comprobar el grado de las planificaciones de este curso ({avisosGrado.error}).</span>}
+        </div>
+      )}
 
       {/* ETAPA C — recordatorio de entrega de Reportes de Evaluación (afiche
           oficial MINERD): visible solo en la ventana previa a la fecha */}
