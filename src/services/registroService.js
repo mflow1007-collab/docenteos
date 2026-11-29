@@ -31,6 +31,7 @@ import {
   consolidarNotaAspecto,
   aplicarRecalculoRegistro,
 } from "./hiloPedagogico.js";
+import { ponerEnLote } from "../utils/lotesFirestore.js";
 
 const uid = () => auth?.currentUser?.uid;
 const disponible = () => Boolean(db && uid());
@@ -188,18 +189,32 @@ export const sincronizarPuntajesAspectos = async ({ cursoId, planificacionId, in
  * @returns {{ notas: object[], desactualizadas: string[] }}
  */
 export const actualizarRegistroDesdeResultadoInstrumento = async (resultado, { instrumentos, resultadosEstudiante }) => {
+  const { notas, desactualizadas, escrituras } = await prepararNotasDeResultado(resultado, { instrumentos, resultadosEstudiante });
+  if (escrituras.length) await ponerEnLote(writeBatch(db), escrituras).commit();
+  return { notas, desactualizadas };
+};
+
+/**
+ * Las notas del Registro que cambia un resultado y sus escrituras, sin escribir.
+ * `aspectosPlan` ya leídos evitan repetir la consulta por cada estudiante.
+ */
+export const prepararNotasDeResultado = async (resultado, { instrumentos, resultadosEstudiante, aspectosPlan: leidos = null }) => {
   if (!disponible()) throw new Error("Necesitas iniciar sesión para actualizar el registro");
   const cursoId = String(resultado.cursoId || "");
   if (!cursoId) throw new Error("El resultado no tiene cursoId; no se puede actualizar el registro");
 
   const aspectoIds = resultado.aspectoRegistroIds || [];
-  if (!aspectoIds.length) return { notas: [], desactualizadas: [] };
+  if (!aspectoIds.length) return { notas: [], desactualizadas: [], escrituras: [] };
 
-  const aspectosPlan = await obtenerAspectosPorPlanificacion(cursoId, resultado.planificacionId);
+  const aspectosPlan = leidos || await obtenerAspectosPorPlanificacion(cursoId, resultado.planificacionId);
   const ahora = new Date().toISOString();
-  const batch = writeBatch(db);
+  const escrituras = [];
   const notas = [];
   const desactualizadas = [];
+  // Las notas previas se leen a la vez, no una tras otra
+  const previas = new Map(await Promise.all(aspectoIds
+    .filter((id) => aspectosPlan.some((a) => a.aspectoId === id))
+    .map(async (id) => [id, await getDoc(refNota(cursoId, crearNotaId(resultado.estudianteId, id)))])));
 
   for (const aspectoId of aspectoIds) {
     const aspecto = aspectosPlan.find((a) => a.aspectoId === aspectoId);
@@ -211,7 +226,7 @@ export const actualizarRegistroDesdeResultadoInstrumento = async (resultado, { i
       resultados: resultadosEstudiante,
     });
     const notaId = crearNotaId(resultado.estudianteId, aspectoId);
-    const previoSnap = await getDoc(refNota(cursoId, notaId));
+    const previoSnap = previas.get(aspectoId);
     const previo = previoSnap.exists() ? previoSnap.data() : null;
     // Sin nada evaluado: no inventar nota. Si había un cálculo automático
     // (p. ej. actividad excluida, F4), se vacía; el ajuste manual se conserva.
@@ -260,13 +275,12 @@ export const actualizarRegistroDesdeResultadoInstrumento = async (resultado, { i
       fechaActualizacion: ahora,
     };
 
-    batch.set(refNota(cursoId, notaId), { ...nota, uid: uid(), actualizadoEn: serverTimestamp() }, { merge: true });
+    escrituras.push([refNota(cursoId, notaId), { ...nota, uid: uid(), actualizadoEn: serverTimestamp() }, { merge: true }]);
     notas.push(nota);
     if (nota.desactualizado) desactualizadas.push(notaId);
   }
 
-  if (notas.length) await batch.commit();
-  return { notas, desactualizadas };
+  return { notas, desactualizadas, escrituras };
 };
 
 /**

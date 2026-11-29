@@ -20,11 +20,10 @@ import {
   limit,
   query,
   serverTimestamp,
-  setDoc,
   updateDoc,
   where,
 } from "firebase/firestore";
-import { db, auth, guardarEvidenciaEstudiante } from "../firebase.js";
+import { db, auth, guardarEvidenciaEstudiante, prepararEvidenciaEstudiante } from "../firebase.js";
 import { construirEvidenciaDesdeResultado as construirEvidencia } from "./hiloPedagogico.js";
 
 const uid = () => auth?.currentUser?.uid;
@@ -49,33 +48,23 @@ export const crearEvidencia = async (evidencia) => {
 };
 
 /**
- * FASE 8 — Evidencia automática desde un resultado de instrumento (Fase 4).
- * ID determinista `evi-{resultadoId}`: re-evaluar actualiza la misma evidencia.
- * Actualiza también resultado.evidenciasIds (vínculo bidireccional).
+ * FASE 8 — Evidencia automática desde un resultado de instrumento (Fase 4), SIN
+ * escribir: su copia local (`payload`) y sus escrituras, con el vínculo en
+ * resultado.evidenciasIds. ID determinista `evi-{resultadoId}`: re-evaluar
+ * actualiza la misma evidencia. null si el resultado está pendiente (entonces
+ * se retira con retirarEvidenciaDeResultado).
  */
-export const crearEvidenciaDesdeResultado = async (resultado, { instrumento = null, claseTitulo = "" } = {}) => {
+export const prepararEvidenciaDeResultado = (resultado, { instrumento = null, claseTitulo = "" } = {}) => {
   const evidencia = construirEvidencia(resultado, { instrumento, claseTitulo, docenteId: uid() || "" });
-  if (!evidencia) { // resultado pendiente (nota quitada): su evidencia se retira, no se borra
-    await retirarEvidenciaDeResultado(resultado);
-    return null;
-  }
-
-  const evidenciaId = evidencia.evidenciaId;
-  const { data } = await guardarEvidenciaEstudiante(evidencia);
-
-  // Vínculo bidireccional resultado ↔ evidencia (no bloquea si falla)
-  if (disponible()) {
-    try {
-      await setDoc(refResultado(resultado.resultadoId), {
-        evidenciasIds: arrayUnion(evidenciaId),
-        updatedAt: serverTimestamp(),
-      }, { merge: true });
-    } catch (error) {
-      console.warn("[evidenciasService] Evidencia creada, pero no se pudo enlazar al resultado:", error);
-    }
-  }
-
-  return data;
+  if (!evidencia) return null;
+  const { payload, escrituras } = prepararEvidenciaEstudiante(evidencia);
+  return {
+    payload,
+    escrituras: [...escrituras, [refResultado(resultado.resultadoId), {
+      evidenciasIds: arrayUnion(evidencia.evidenciaId),
+      updatedAt: serverTimestamp(),
+    }, { merge: true }]],
+  };
 };
 
 /**
