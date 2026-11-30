@@ -1,4 +1,4 @@
-import { doc, getDoc, serverTimestamp, setDoc, writeBatch } from "firebase/firestore";
+import { doc, getDoc, runTransaction, serverTimestamp, setDoc, writeBatch } from "firebase/firestore";
 import {
   auth,
   db,
@@ -7,9 +7,11 @@ import {
   guardarRegistroAspectoDesdeInstrumento,
   guardarRegistroCalificaciones,
   guardarRegistroNota,
+  guardarRegistroNotaLocal,
   obtenerRegistroCalificaciones,
 } from "../firebase";
-import { estudianteDocId } from "./expedienteEstudianteService";
+import { aplicarAjusteManual, construirPayloadNota } from "../utils/notaRegistro.js";
+import { estudianteDocId, TOPE_EVIDENCIAS_EXPEDIENTE, TOPE_TIMELINE_EXPEDIENTE } from "./expedienteEstudianteService";
 import { aplicarNotaEnCelda } from "./hiloPedagogico.js";
 import { ponerEnLote, repartirEnLotes } from "../utils/lotesFirestore.js";
 
@@ -176,31 +178,34 @@ const guardarEvidenciaFirestore = async (evidencia) => {
   );
 };
 
-const actualizarExpedienteConEvidencia = async (datos) => {
-  if (!auth?.currentUser || !db) return;
-  const [ref, contenido, opciones] = await prepararExpedienteConEvidencia(datos);
-  await setDoc(ref, contenido, opciones);
+/**
+ * E2e (auditoría 2026-11-27): nota que viene de un instrumento. Leer la nota
+ * previa y escribir van en UNA transacción: si la lectura falla, NO se escribe
+ * (antes se escribía el cálculo y se pisaba el ajuste manual del docente).
+ * Regla 12: con ajusteManual, valorObtenido nunca se pisa.
+ */
+export const guardarNotaDesdeInstrumento = async (nota) => {
+  if (!auth?.currentUser || !db) return guardarRegistroNota(nota); // modo local: como antes
+  const uid = auth.currentUser.uid;
+  const { notaId } = construirPayloadNota(nota);
+  const ref = doc(db, "usuarios", uid, "cursos", String(nota.cursoId), "registroNotas", notaId);
+  const final = await runTransaction(db, async (tx) => {
+    const snap = await tx.get(ref);
+    const payload = construirPayloadNota(aplicarAjusteManual(nota, snap.exists() ? snap.data() : null));
+    tx.set(ref, { ...payload, uid, actualizadoPor: uid, actualizadoEn: serverTimestamp() }, { merge: true });
+    return payload;
+  });
+  guardarRegistroNotaLocal(final);
+  return { success: true, mode: "firebase", data: final };
 };
 
-/** Lee el expediente y devuelve su escritura [ref, datos, opciones], sin escribir. */
-const prepararExpedienteConEvidencia = async ({ evidencia, instrumento, registroResumen }) => {
-  const uid = auth.currentUser.uid;
+/**
+ * Fusión del expediente con la evidencia nueva. PURO: la usan la transacción
+ * (un estudiante, camino legacy) y el lote (curso completo, ruta nueva).
+ */
+const fusionarExpediente = (previo = {}, { evidencia, instrumento, registroResumen }) => {
   const cursoId = evidencia.referencias.cursoId;
   const estudianteId = evidencia.referencias.estudianteId;
-  const expedienteRef = doc(db, "usuarios", uid, "expedientesEstudiantes", estudianteDocId(cursoId, estudianteId));
-
-  let evidenciaPrevias = [];
-  let timelinePrevio = [];
-  try {
-    const snap = await getDoc(expedienteRef);
-    if (snap.exists()) {
-      evidenciaPrevias = snap.data().evidencias || [];
-      timelinePrevio = snap.data().timeline || [];
-    }
-  } catch {
-    // Si no puede leerse, se recrea el expediente mínimo desde la evidencia actual.
-  }
-
   const evidenciaResumen = {
     id: evidencia.id,
     referencias: evidencia.referencias,
@@ -213,12 +218,6 @@ const prepararExpedienteConEvidencia = async ({ evidencia, instrumento, registro
     adjuntos: evidencia.adjuntos,
     fecha: evidencia.fecha,
   };
-  const evidenciaIds = new Set([evidencia.id]);
-  const evidencias = [
-    evidenciaResumen,
-    ...evidenciaPrevias.filter((item) => !evidenciaIds.has(item.id)),
-  ].slice(0, 120);
-
   const timelineEntry = {
     id: evidencia.id,
     fecha: evidencia.fecha,
@@ -229,27 +228,62 @@ const prepararExpedienteConEvidencia = async ({ evidencia, instrumento, registro
     icono: "evaluacion",
     referencias: evidencia.referencias,
   };
+  const evidencias = [
+    evidenciaResumen,
+    ...(previo.evidencias || []).filter((item) => item.id !== evidencia.id),
+  ].slice(0, TOPE_EVIDENCIAS_EXPEDIENTE);
   const timeline = [
     timelineEntry,
-    ...timelinePrevio.filter((item) => item.id !== evidencia.id),
-  ].slice(0, 80);
+    ...(previo.timeline || []).filter((item) => item.id !== evidencia.id),
+  ].slice(0, TOPE_TIMELINE_EXPEDIENTE);
+  return {
+    id: estudianteDocId(cursoId, estudianteId),
+    nombre: evidencia.estudiante.nombre,
+    cursoId,
+    cursoNombre: instrumento.curso || "",
+    area: instrumento.area || "",
+    grado: instrumento.grado || "",
+    promedio: registroResumen?.porcentaje ?? null,
+    evidencias,
+    timeline,
+    actualizadoEn: serverTimestamp(),
+  };
+};
 
-  return [
-    expedienteRef,
-    {
-      id: estudianteDocId(cursoId, estudianteId),
-      nombre: evidencia.estudiante.nombre,
-      cursoId,
-      cursoNombre: instrumento.curso || "",
-      area: instrumento.area || "",
-      grado: instrumento.grado || "",
-      promedio: registroResumen?.porcentaje ?? null,
-      evidencias,
-      timeline,
-      actualizadoEn: serverTimestamp(),
-    },
-    { merge: true },
-  ];
+const refExpediente = (evidencia) => doc(
+  db, "usuarios", auth.currentUser.uid, "expedientesEstudiantes",
+  estudianteDocId(evidencia.referencias.cursoId, evidencia.referencias.estudianteId)
+);
+
+/**
+ * E2d-1 (auditoría 2026-11-27), camino de UN estudiante: leer → fusionar →
+ * escribir en una transacción. Si la lectura falla, rechaza y NO escribe (antes
+ * se «recreaba el expediente mínimo» y el merge borraba evidencias e historial);
+ * si otro escritor cambió el documento, Firestore repite.
+ */
+export const actualizarExpedienteConEvidencia = async (datos) => {
+  if (!auth?.currentUser || !db) return;
+  const ref = refExpediente(datos.evidencia);
+  await runTransaction(db, async (tx) => {
+    const snap = await tx.get(ref);
+    tx.set(ref, fusionarExpediente(snap.exists() ? snap.data() : {}, datos), { merge: true });
+  });
+};
+
+/**
+ * Ruta nueva (curso completo por lotes): lee el expediente y devuelve su
+ * escritura [ref, datos, opciones], sin escribir. E2d: si la lectura falla,
+ * RECHAZA (no se recrea un expediente mínimo que borraría el historial); quien
+ * llama saca a ese estudiante del lote y lo avisa.
+ *
+ * Límite conocido: el lote NO es una transacción. Entre esta lectura y el
+ * commit del lote, otra escritura del mismo expediente (p. ej. el mismo docente
+ * evaluando desde dos dispositivos a la vez) no se detecta y la última gana.
+ */
+const prepararExpedienteConEvidencia = async (datos) => {
+  const ref = refExpediente(datos.evidencia);
+  const snap = await getDoc(ref);
+  return [ref, fusionarExpediente(snap.exists() ? snap.data() : {}, datos), { merge: true }];
 };
 
 /**
@@ -423,26 +457,46 @@ const guardarRegistroConEvaluaciones = ({ instrumento, cursoIdRegistro, registro
  */
 export const sincronizarEvaluacionPedagogica = async ({ instrumento, aplicacion, cursoId, evidenciaDelResultado = "" }) => {
   const cursoIdRegistro = cursoId || instrumento.cursoId || "registro-general";
-  const leido = await obtenerRegistroCalificaciones(cursoIdRegistro).catch(() => ({ data: null }));
+  // E2f (auditoría 2026-11-27): si la lectura del registro falla, NO se escribe.
+  // Guardarlo sobre un registro vacío reemplazaría la asistencia y las
+  // observaciones del curso. "Curso sin registro todavía" no es un fallo: la
+  // lectura devuelve mode "local".
+  let leido;
+  try {
+    leido = await obtenerRegistroCalificaciones(cursoIdRegistro);
+  } catch (error) {
+    console.error("[nucleo] No se pudo leer el registro; no se escribe nada:", error);
+    return { evaluacion: null, evidencia: null, registro: null, fallosNube: ["registro"] };
+  }
   const registroActual = leido?.data || {};
   const { notasEstudiantes, evaluacionesInstrumentos, evaluacionConAplicacion, estudianteConsolidado, evidencia, aspectoId } =
     ponerEvaluacionEnRegistro(registroActual, { instrumento, aplicacion, cursoIdRegistro, evidenciaDelResultado });
   await guardarRegistroConEvaluaciones({ instrumento, cursoIdRegistro, registroActual, notasEstudiantes, evaluacionesInstrumentos });
 
+  // E2d-2 (auditoría 2026-11-27): los fallos secundarios (evidencia, expediente)
+  // se informan en fallosNube en vez de tragarse.
+  const fallosNube = [];
+
   // F7: la ruta nueva ya guardó evidencia y notas por indicador; solo el expediente
   if (evidenciaDelResultado) {
-    await actualizarExpedienteConEvidencia({ evidencia, instrumento, registroResumen: estudianteConsolidado });
+    try {
+      await actualizarExpedienteConEvidencia({ evidencia, instrumento, registroResumen: estudianteConsolidado });
+    } catch (error) {
+      console.error("[nucleo] No se actualizó el expediente:", error);
+      fallosNube.push("expediente");
+    }
     return {
       evaluacion: evaluacionConAplicacion,
       evidencia,
       registro: notasEstudiantes[aplicacion.estudianteId],
+      fallosNube,
     };
   }
 
   guardarEvidenciaLocal(cursoIdRegistro, evidencia);
 
-  // Regla 12 sobre la nota por aspecto: si el docente la ajustó manualmente,
-  // se respeta valorObtenido y solo se actualiza el cálculo + desactualizado.
+  // Regla 12: la aplica guardarNotaDesdeInstrumento dentro de la transacción (E2e):
+  // si la nota previa no se puede leer, no se escribe (nunca se pisa el ajuste manual).
   const notaAspecto = {
     cursoId: cursoIdRegistro,
     estudianteId: aplicacion.estudianteId,
@@ -456,31 +510,19 @@ export const sincronizarEvaluacionPedagogica = async ({ instrumento, aplicacion,
     observacion: aplicacion.observacion || "",
     fechaActualizacion: aplicacion.fecha || new Date().toISOString(),
   };
-  try {
-    if (auth?.currentUser && db) {
-      const notaRef = doc(
-        db, "usuarios", auth.currentUser.uid, "cursos", String(cursoIdRegistro),
-        "registroNotas", `${aplicacion.estudianteId}_${aspectoId}`
-      );
-      const notaSnap = await getDoc(notaRef);
-      if (notaSnap.exists() && notaSnap.data().ajusteManual) {
-        const previa = notaSnap.data();
-        notaAspecto.valorObtenido = previa.valorObtenido;      // ajuste respetado
-        notaAspecto.ajusteManual = true;
-        notaAspecto.motivoAjuste = previa.motivoAjuste || "";
-        notaAspecto.desactualizado = Number(previa.valorObtenido) !== Number(aplicacion.puntosObtenidos);
-      }
-    }
-  } catch {
-    // Si no se puede leer la nota previa, se procede con la escritura estándar.
-  }
-
-  await Promise.allSettled([
+  const [rAspecto, rNota, rEvidenciaEst] = await Promise.allSettled([
     guardarRegistroAspectoDesdeInstrumento({ ...instrumento, aspectoId }),
-    guardarRegistroNota(notaAspecto),
+    guardarNotaDesdeInstrumento(notaAspecto),
     guardarEvidenciaEstudiante(evidencia),
   ]);
-  await Promise.allSettled([
+  // E2e: antes este allSettled descartaba los fallos.
+  [[rAspecto, "aspecto"], [rNota, "nota"], [rEvidenciaEst, "evidencia"]].forEach(([r, que]) => {
+    if (r.status === "rejected") {
+      console.error(`[nucleo] No se guardó ${que}:`, r.reason);
+      fallosNube.push(que);
+    }
+  });
+  const [rEvidencia, rExpediente] = await Promise.allSettled([
     guardarEvidenciaFirestore(evidencia),
     actualizarExpedienteConEvidencia({
       evidencia,
@@ -488,31 +530,55 @@ export const sincronizarEvaluacionPedagogica = async ({ instrumento, aplicacion,
       registroResumen: estudianteConsolidado,
     }),
   ]);
+  if (rEvidencia.status === "rejected") {
+    console.error("[nucleo] No se guardó la evidencia:", rEvidencia.reason);
+    fallosNube.push("evidencia");
+  }
+  if (rExpediente.status === "rejected") {
+    console.error("[nucleo] No se actualizó el expediente:", rExpediente.reason);
+    fallosNube.push("expediente");
+  }
 
   return {
     evaluacion: evaluacionConAplicacion,
     evidencia,
     registro: notasEstudiantes[aplicacion.estudianteId],
+    fallosNube,
   };
 };
 
 /**
  * El puente de arriba para un curso completo (ruta nueva, F7): lee el registro una
  * vez, pone a todos los estudiantes y lo guarda una vez; los expedientes van en lotes.
- * Nunca falla en silencio: devuelve `avisos` con lo que no se guardó.
+ * Nunca falla en silencio: devuelve `avisos` por estudiante con lo que no se
+ * guardó, en la forma de E2d-2 ({ estudianteId, nombre, fallosNube }) para
+ * mensajeAvisosExpediente. "puente" = resumen de la evaluación en el registro;
+ * "expediente" = su expediente.
  * @param {Array} evaluados  [{ aplicacion, evidenciaDelResultado }]
- * @returns {{ avisos: string[] }}
+ * @returns {{ avisos: Array<{ estudianteId, nombre, fallosNube: string[] }> }}
  */
 export const sincronizarEvaluacionesPedagogicas = async ({ instrumento, evaluados = [], cursoId }) => {
   if (!evaluados.length) return { avisos: [] };
-  const avisos = [];
+  const porEstudiante = new Map();
+  const avisar = (aplicacion, fallo) => {
+    const id = String(aplicacion.estudianteId);
+    if (!porEstudiante.has(id)) {
+      porEstudiante.set(id, { estudianteId: aplicacion.estudianteId, nombre: aplicacion.estudiante || aplicacion.estudianteId, fallosNube: [] });
+    }
+    const aviso = porEstudiante.get(id);
+    if (!aviso.fallosNube.includes(fallo)) aviso.fallosNube.push(fallo);
+  };
+  const avisos = () => [...porEstudiante.values()];
   const cursoIdRegistro = cursoId || instrumento.cursoId || "registro-general";
   let leido;
   try {
     leido = await obtenerRegistroCalificaciones(cursoIdRegistro);
   } catch (error) {
-    // Sin leerlo, guardarlo pisaría la asistencia y las observaciones del curso
-    return { avisos: [`no se pudo leer el registro del curso (${error.message}); su resumen y los expedientes no se actualizaron`] };
+    // E2f: sin leerlo, guardarlo pisaría la asistencia y las observaciones del
+    // curso. No se escribe nada (ni resumen ni expedientes) y se avisa a todos.
+    console.error("[nucleo] No se pudo leer el registro del curso; no se escribe nada:", error);
+    evaluados.forEach(({ aplicacion }) => { avisar(aplicacion, "puente"); avisar(aplicacion, "expediente"); });
+    return { avisos: avisos() };
   }
   const registroActual = leido?.data || {};
   let acumulado = registroActual;
@@ -520,7 +586,7 @@ export const sincronizarEvaluacionesPedagogicas = async ({ instrumento, evaluado
   for (const { aplicacion, evidenciaDelResultado } of evaluados) {
     const r = ponerEvaluacionEnRegistro(acumulado, { instrumento, aplicacion, cursoIdRegistro, evidenciaDelResultado });
     acumulado = { ...acumulado, notasEstudiantes: r.notasEstudiantes, evaluacionesInstrumentos: r.evaluacionesInstrumentos };
-    expedientes.push({ evidencia: r.evidencia, instrumento, registroResumen: r.estudianteConsolidado });
+    expedientes.push({ aplicacion, datos: { evidencia: r.evidencia, instrumento, registroResumen: r.estudianteConsolidado } });
   }
   try {
     await guardarRegistroConEvaluaciones({
@@ -528,16 +594,32 @@ export const sincronizarEvaluacionesPedagogicas = async ({ instrumento, evaluado
       notasEstudiantes: acumulado.notasEstudiantes, evaluacionesInstrumentos: acumulado.evaluacionesInstrumentos,
     });
   } catch (error) {
-    avisos.push(`el resumen del registro del curso no se guardó: ${error.message}`);
+    console.error("[nucleo] El resumen del registro del curso no se guardó:", error);
+    evaluados.forEach(({ aplicacion }) => avisar(aplicacion, "puente"));
   }
-  if (!auth?.currentUser || !db) return { avisos };
-  try {
-    const preparados = (await Promise.all(expedientes.map(prepararExpedienteConEvidencia))).filter(Boolean);
-    for (const lote of repartirEnLotes(preparados.map((escritura) => ({ escrituras: [escritura] })))) {
-      await ponerEnLote(writeBatch(db), lote.flatMap((g) => g.escrituras)).commit();
+  if (!auth?.currentUser || !db) return { avisos: avisos() };
+
+  // E2d: un expediente que no se puede leer saca a ESE estudiante del lote (no
+  // se recrea vacío); el resto se guarda.
+  const leidos = await Promise.allSettled(expedientes.map(({ datos }) => prepararExpedienteConEvidencia(datos)));
+  const preparados = [];
+  leidos.forEach((r, i) => {
+    if (r.status === "fulfilled") {
+      preparados.push({ aplicacion: expedientes[i].aplicacion, escrituras: [r.value] });
+    } else {
+      console.error("[nucleo] No se pudo leer el expediente; ese estudiante sale del lote:", r.reason);
+      avisar(expedientes[i].aplicacion, "expediente");
     }
-  } catch (error) {
-    avisos.push(`el expediente de los estudiantes no se actualizó: ${error.message}`);
+  });
+  // Ver el límite de prepararExpedienteConEvidencia: el lote no detecta
+  // escrituras simultáneas del mismo expediente desde dos dispositivos.
+  for (const lote of repartirEnLotes(preparados)) {
+    try {
+      await ponerEnLote(writeBatch(db), lote.flatMap((g) => g.escrituras)).commit();
+    } catch (error) {
+      console.error("[nucleo] Un lote de expedientes no se guardó:", error);
+      lote.forEach((g) => avisar(g.aplicacion, "expediente"));
+    }
   }
-  return { avisos };
+  return { avisos: avisos() };
 };

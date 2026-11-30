@@ -171,7 +171,8 @@ await check("si el resumen del registro no se guarda, las notas sí y se avisa (
   empezar(); g.fallaEscritura = "registrosCalificaciones";
   const r = await evaluarYRegistrar({ instrumento: instrumento(), aplicaciones: alumnos(2) });
   assert.deepEqual([r.exitosos.length, r.errores], [2, []]);
-  assert.match(r.avisos.join(" "), /resumen del registro del curso no se guardó: .*no cabe/);
+  // Integración E2d-2 (2026-11-30): avisos por estudiante para mensajeAvisosExpediente
+  assert.deepEqual(r.avisos.map((a) => [a.estudianteId, a.fallosNube]), [["e0", ["puente"]], ["e1", ["puente"]]]);
   assert.ok(nota("e0") && nota("e1"), "las notas por indicador quedaron");
 });
 await check("si no se puede leer el registro, no se escribe encima (la asistencia se conserva)", async () => {
@@ -180,8 +181,22 @@ await check("si no se puede leer el registro, no se escribe encima (la asistenci
   g.fallaDoc = "registrosCalificaciones";
   const r = await evaluarYRegistrar({ instrumento: instrumento(), aplicaciones: alumnos(2) });
   assert.equal(r.exitosos.length, 2);
-  assert.match(r.avisos.join(" "), /no se pudo leer el registro del curso/);
+  // Integración E2d-2/E2f: no se escribe nada (ni resumen ni expedientes) y se avisa a cada uno
+  assert.deepEqual(r.avisos.map((a) => [a.estudianteId, a.fallosNube]), [["e0", ["puente", "expediente"]], ["e1", ["puente", "expediente"]]]);
   assert.deepEqual(g.docs.get("registrosCalificaciones/u1_c1"), { asistencia: [{ id: "e0", meses: { Agosto: "P" } }], observaciones: { e0: "nota" } });
+});
+// Integración E2d (2026-11-30): un expediente que no se puede leer no se
+// recrea vacío (borraría su historial): ese estudiante sale del lote y se avisa.
+// Límite documentado: el lote no detecta escrituras simultáneas desde dos dispositivos.
+await check("si el expediente de uno no se puede leer, sale del lote con aviso y el resto se guarda", async () => {
+  empezar();
+  g.docs.set("usuarios/u1/expedientesEstudiantes/c1_e0", { evidencias: [{ id: "vieja" }], timeline: [{ id: "vieja" }] });
+  g.fallaDoc = "expedientesEstudiantes/c1_e0";
+  const r = await evaluarYRegistrar({ instrumento: instrumento(), aplicaciones: alumnos(2) });
+  assert.deepEqual([r.exitosos.length, r.errores], [2, []]);
+  assert.deepEqual(r.avisos.map((a) => [a.estudianteId, a.fallosNube]), [["e0", ["expediente"]]]);
+  assert.deepEqual(g.docs.get("usuarios/u1/expedientesEstudiantes/c1_e0"), { evidencias: [{ id: "vieja" }], timeline: [{ id: "vieja" }] }, "no se recreó ni se borró su historial");
+  assert.ok(g.docs.get("usuarios/u1/expedientesEstudiantes/c1_e1")?.evidencias?.length, "el otro sí se guardó");
 });
 await check("sin fallos no hay avisos", async () => {
   empezar();
