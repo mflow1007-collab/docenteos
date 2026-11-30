@@ -17,9 +17,10 @@ import { agregarResultadosPorIndicador, consolidarNotaAspecto, nivelLogroDesdePo
 import { ETIQUETAS_ENTREGA, fechaDeActividad } from "./actividadesPlan.js";
 import { CALENDARIOS_ESCOLARES, calendarioParaFecha, proximaEntregaReportes } from "../data/calendarioEscolarMINERD.js";
 import {
-  aplicarCeldasIndicadores, calcularResumenEstudiante, celdasDesdeIndicadores, normalizarNotasCompetencias, notasConCalculoAceptado,
+  calcularResumenEstudiante, celdasDesdeIndicadores, normalizarNotasCompetencias, notasConCalculoAceptado,
 } from "../utils/resumenCalificaciones.js";
-import { columnasDelRegistro, notasDelRegistro } from "../utils/bloquesCompetencia.js";
+import { columnasDelRegistro } from "../utils/bloquesCompetencia.js";
+import { notasCalculadas, vistaEnColumnas } from "../utils/registroVista.js";
 import { escHtml } from "../utils/html.js";
 import { depurarDatosLegado } from "../utils/idEstudiante.js";
 
@@ -73,14 +74,13 @@ export const cfDelRegistro = ({ registroCalificaciones = null, ids = [], indicad
   const propio = String(ids.filter(Boolean)[0] || "");
   const guardadas = registroCalificaciones?.notasEstudiantes?.[propio] || null;
   // Mismas columnas que el Registro: los bloques de competencias del registro oficial
+  // (registroVista: guardado por competencia, cálculo en memoria, vista en bloques)
   const registro = columnasDelRegistro(indicadores?.competencias || [], { nivel: indicadores?.nivel, area: indicadores?.area });
   const competencias = registro.columnas;
   let notas = guardadas;
   if (competencias.length) {
-    const { celdas } = celdasDesdeIndicadores({ ...indicadores, competencias, ids });
-    const previas = notasDelRegistro(guardadas, registro);
-    const cantidad = Math.max(competencias.length, previas?.competencias?.length || 0);
-    notas = aplicarCeldasIndicadores(previas, celdas, cantidad).notas;
+    const { celdas } = celdasDesdeIndicadores({ ...indicadores, ids });
+    notas = vistaEnColumnas(notasCalculadas(guardadas, { registro, celdas }), registro);
   }
   if (!notas) return null;
   const normalizadas = normalizarNotasCompetencias(notas, notas?.competencias?.length || 4);
