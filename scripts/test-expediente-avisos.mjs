@@ -129,7 +129,8 @@ await check("Instrumentos: muestra el aviso en las dos rutas y no lo borra solo"
   const p = leer("pages/InstrumentosPage.jsx");
   assert.match(p, /const puente = await sincronizarEvaluacionPedagogica\(/);
   assert.match(p, /texto: mensajeAvisosExpediente\(avisosHilo\)/);
-  assert.match(p, /if \(!avisosHilo\.length\) setTimeout\(\(\) => setMensaje\(null\), 2500\);/);
+  // 2026-11-30: el éxito dura 5 s (antes 2,5 s); el aviso del expediente sigue sin borrarse solo
+  assert.match(p, /if \(!avisosHilo\.length\) setTimeout\(\(\) => setMensaje\(null\), 5000\);/);
   assert.match(p, /aria-label="Cerrar aviso"/);
 });
 

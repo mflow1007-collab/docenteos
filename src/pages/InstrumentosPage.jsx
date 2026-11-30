@@ -3,6 +3,17 @@ import ModalConfirmacion from "../components/ModalConfirmacion.jsx";
 import { obtenerCompetencias } from "../services/curriculumService.js";
 import { idEstudiante } from "../utils/idEstudiante.js";
 import {
+  criteriosConPuntajeNumerico,
+  filasSinMarcar,
+  maximoDeCriterios,
+  resultadoCriteriosPonderados,
+  calificacionLibreVacia,
+  confirmacionNoEntrego,
+  textoGuardadoAplicacion,
+} from "../utils/calculoAplicacion.js";
+import { obtenerResultado } from "../services/instrumentosService.js";
+import { crearResultadoId } from "../services/hiloPedagogico.js";
+import {
   obtenerPlanificacionesDetalladas,
   guardarInstrumentoFirestore,
   obtenerInstrumentosFirestore,
@@ -399,17 +410,17 @@ const normalizarCursoComoCurriculo = (curso, index = 0) => ({
   titulo: `${curso?.nombre || curso?.name || `Curso ${index + 1}`} · ${curso?.area || "Área"}`,
 });
 
-const crearValorInicial = (tipo, estructura) => {
-  if (TIPOS_BINARIOS.includes(tipo)) {
-    return Object.fromEntries((estructura?.indicadores || []).map((item) => [item.id, true]));
-  }
-  if (TIPOS_ESCALA.includes(tipo)) {
-    return Object.fromEntries((estructura?.indicadores || []).map((item) => [item.id, "4"]));
-  }
-  if (TIPOS_CON_BLOQUE.includes(tipo)) {
-    return Object.fromEntries((estructura?.criterios || []).map((item) => [item.id, 4]));
-  }
+// Nada empieza marcado: lo que el docente no toque no puede valer "Sí" ni Nivel 4.
+const crearValorInicial = (tipo) => {
+  if (TIPOS_CON_BLOQUE.includes(tipo)) return {};
   return { calificacion: "", observacion: "" };
+};
+
+const claseDeTipo = (tipo) => {
+  if (TIPOS_BINARIOS.includes(tipo)) return "binario";
+  if (TIPOS_ESCALA.includes(tipo)) return "escala";
+  if (TIPOS_CRITERIOS.includes(tipo)) return "criterios";
+  return "";
 };
 
 function InstrumentosPage({
@@ -444,7 +455,16 @@ function InstrumentosPage({
   const statsRef = useRef(null);
   const [competenciasCurso, setCompetenciasCurso] = useState([]);
   const [confirmEliminar, setConfirmEliminar] = useState(null); // { id, mensaje }
+  const [confirmNoEntrego, setConfirmNoEntrego] = useState(null); // { mensaje }
+  const avisoAplicarRef = useRef(null);
+  const [intentoSinMarcar, setIntentoSinMarcar] = useState(false);
   const aiCardRef = useRef(null);
+
+  // El aviso del modal de Aplicar se trae a la vista (en una laptop el pie
+  // puede quedar debajo del borde si el modal es más alto que la pantalla).
+  useEffect(() => {
+    if (modal === "aplicar" && (mensaje || intentoSinMarcar)) avisoAplicarRef.current?.scrollIntoView?.({ block: "nearest" });
+  }, [modal, mensaje, intentoSinMarcar]);
 
   useEffect(() => {
     const nivel = cursoActivo?.nivel;
@@ -568,7 +588,7 @@ function InstrumentosPage({
     window.setTimeout(() => {
       aiCardRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
     }, 120);
-    window.setTimeout(() => setMensaje(null), 3500);
+    window.setTimeout(() => setMensaje(null), 5000);
     onConsumirAccionIA();
   }, [accionIAActiva, onConsumirAccionIA]);
 
@@ -766,6 +786,14 @@ function InstrumentosPage({
     }
     const tipo = draft.tipo || "Rúbrica";
     const cursoRelacionado = obtenerCursoRelacionado(curriculoActivo);
+    // Puntos por criterio como número y máximo = su suma (antes quedaba el total
+    // de la plantilla, 50, aunque el docente cambiara los criterios a 4 × 25).
+    const estructuraBase = draft.estructura || crearEstructuraPorTipo(tipo);
+    const estructura = TIPOS_CRITERIOS.includes(tipo) ? criteriosConPuntajeNumerico(estructuraBase) : estructuraBase;
+    const maximoCriterios = TIPOS_CRITERIOS.includes(tipo) ? maximoDeCriterios(estructura) : null;
+    const estructuraFinal = maximoCriterios !== null && estructura?.totalPuntos !== undefined
+      ? { ...estructura, totalPuntos: maximoCriterios }
+      : estructura;
     const planificacionId = curriculoActivo?.planificacionId || curriculoActivo?.id || "";
     const evaluacionId = draft.evaluacionId || `eval-${planificacionId || curriculoActivo?.cursoId || curriculoActivo?.curso || "general"}-${curriculoActivo?.periodo || "periodo-1"}`;
     const instrumento = {
@@ -792,7 +820,7 @@ function InstrumentosPage({
       actividad: curriculoActivo?.actividad || "Actividad no especificada",
       productoEsperado: curriculoActivo?.productoEsperado || "",
       evidenciasEsperadas: curriculoActivo?.evidenciasEsperadas || [],
-      valorMaximo: draft.valorMaximo || VALOR_INSTRUMENTO[tipo] || 100,
+      valorMaximo: maximoCriterios ?? (draft.valorMaximo || VALOR_INSTRUMENTO[tipo] || 100),
       competenciaIndex: draft.competenciaIndex ?? 0,
       fechaCreacion: draft.fechaCreacion || new Date().toISOString(),
       estado: draft.estado || "Borrador",
@@ -817,7 +845,7 @@ function InstrumentosPage({
         evidenciasEsperadas: curriculoActivo?.evidenciasEsperadas || [],
         periodo: curriculoActivo?.periodo || "",
       },
-      estructura: draft.estructura || crearEstructuraPorTipo(tipo),
+      estructura: estructuraFinal,
       registroIntegracion: {
         competenciaEvaluada: curriculoActivo?.competencia || "",
         indicadorEvaluado: curriculoActivo?.indicador || "",
@@ -844,7 +872,7 @@ function InstrumentosPage({
     });
     setModal(null);
     setMensaje({ tipo: "success", texto: "Instrumento guardado y conectado al Registro." });
-    setTimeout(() => setMensaje(null), 2000);
+    setTimeout(() => setMensaje(null), 5000);
   };
 
   const duplicarInstrumento = (instrumento) => {
@@ -880,7 +908,9 @@ function InstrumentosPage({
     const estudiantesDisponibles = obtenerEstudiantesPorInstrumento(instrumento);
     setInstrumentoAplicar(instrumento);
     setEstudianteAplicar(estudiantesDisponibles[0]?.id || "");
-    setEvaluacionAplicar(crearValorInicial(instrumento.tipo, instrumento.estructura));
+    setEvaluacionAplicar(crearValorInicial(leerTipo(instrumento)));
+    setMensaje(null);
+    setIntentoSinMarcar(false);
     setModal("aplicar");
   };
 
@@ -900,21 +930,9 @@ function InstrumentosPage({
     }
 
     if (TIPOS_CRITERIOS.includes(tipo)) {
-      const criterios = instrumento.estructura?.criterios || [];
-      const tienePonderacion = criterios.some((criterio) => Number(criterio.puntajeMaximo) > 0 || criterio.puntajesNiveles);
-      if (tienePonderacion) {
-        const maximo = criterios.reduce((sum, criterio) => sum + (Number(criterio.puntajeMaximo) || 0), 0);
-        const obtenido = criterios.reduce((sum, criterio) => {
-          const nivel = Number(evaluacion[criterio.id]);
-          if (!Number.isFinite(nivel)) return sum;
-          const key = `nivel${nivel}`;
-          const puntajeNivel = Number(criterio.puntajesNiveles?.[key]);
-          if (Number.isFinite(puntajeNivel)) return sum + puntajeNivel;
-          const puntajeMaximo = Number(criterio.puntajeMaximo) || 0;
-          return sum + (puntajeMaximo * (nivel / 4));
-        }, 0);
-        return maximo ? Math.round((obtenido / maximo) * 100) : 0;
-      }
+      // Rúbrica con puntos por criterio: porcentaje sin redondear (un solo redondeo, a 2 decimales)
+      const ponderado = resultadoCriteriosPonderados(instrumento.estructura, evaluacion);
+      if (ponderado) return ponderado.porcentaje;
       const valores = Object.values(evaluacion).map(Number).filter((valor) => Number.isFinite(valor));
       return valores.length ? Math.round((valores.reduce((a, b) => a + b, 0) / valores.length) * 25) : 0;
     }
@@ -923,7 +941,8 @@ function InstrumentosPage({
     return Number.isFinite(calificacion) ? calificacion : 0;
   };
 
-  const guardarAplicacion = async () => {
+  // noEntrego: estado "no_entrego" sin nota (decisión 3: no cuenta como 0)
+  const guardarAplicacion = async ({ noEntrego = false, confirmado = false } = {}) => {
     if (!instrumentoAplicar || guardandoAplicacion) return;
 
     const estudianteSeleccionado = estudiantesAplicacion.find((estudiante) => estudiante.id === estudianteAplicar)
@@ -933,9 +952,58 @@ function InstrumentosPage({
       setTimeout(() => setMensaje(null), 3000);
       return;
     }
-    const porcentaje = calcularResultado(instrumentoAplicar, evaluacionAplicar);
-    const valorMaximo = Number(instrumentoAplicar.valorMaximo) || VALOR_INSTRUMENTO[instrumentoAplicar.tipo] || 100;
-    const calificacion = Math.round((porcentaje / 100) * valorMaximo);
+    if (!noEntrego) {
+      const sinMarcar = filasSinMarcar(claseDeTipo(leerTipo(instrumentoAplicar)), instrumentoAplicar.estructura, evaluacionAplicar);
+      if (sinMarcar.length) {
+        // Sin aviso aparte: la línea en vivo ya dice qué falta y se pone en rojo
+        setIntentoSinMarcar(true);
+        return;
+      }
+      // Calificación libre: el campo vacío no se guarda como 0
+      if (!TIPOS_CON_BLOQUE.includes(leerTipo(instrumentoAplicar)) && calificacionLibreVacia(evaluacionAplicar.calificacion)) {
+        setMensaje({ tipo: "error", texto: `Escribe la calificación de ${estudianteSeleccionado.nombre}. Nada se guardó.` });
+        setTimeout(() => setMensaje(null), 5000);
+        return;
+      }
+    }
+    // «No entregó» sobre una nota ya puesta: se pregunta antes de reemplazarla
+    // (también la puesta desde Modo Aula, que vive en instrumentoResultados)
+    if (noEntrego && !confirmado) {
+      let resultado = null;
+      let lecturaFallida = false;
+      try {
+        const instrumentoId = String(instrumentoAplicar.id || instrumentoAplicar.instrumentoId || "");
+        resultado = await obtenerResultado(crearResultadoId(instrumentoId, estudianteSeleccionado.id));
+      } catch (error) {
+        console.error("[Instrumentos] No se pudo leer el resultado previo:", error);
+        lecturaFallida = true;
+      }
+      const confirmacion = confirmacionNoEntrego({
+        resultado,
+        lecturaFallida,
+        aplicaciones: instrumentoAplicar.aplicaciones,
+        estudianteId: estudianteSeleccionado.id,
+      });
+      if (confirmacion) {
+        setConfirmNoEntrego(confirmacion);
+        return;
+      }
+    }
+    // El máximo de una rúbrica con puntos por criterio es la suma de esos puntos
+    // (también corrige las rúbricas ya guardadas con el total de la plantilla).
+    const maximoCriterios = TIPOS_CRITERIOS.includes(leerTipo(instrumentoAplicar))
+      ? maximoDeCriterios(instrumentoAplicar.estructura)
+      : null;
+    const valorMaximo = maximoCriterios ?? (Number(instrumentoAplicar.valorMaximo) || VALOR_INSTRUMENTO[instrumentoAplicar.tipo] || 100);
+    const ponderado = maximoCriterios !== null
+      ? resultadoCriteriosPonderados(instrumentoAplicar.estructura, evaluacionAplicar)
+      : null;
+    const porcentaje = noEntrego ? null : calcularResultado(instrumentoAplicar, evaluacionAplicar);
+    const calificacion = noEntrego
+      ? null
+      : ponderado
+        ? ponderado.obtenido
+        : Number(((porcentaje / 100) * valorMaximo).toFixed(2));
     const registro = {
       estudianteId: estudianteSeleccionado.id,
       estudiante: estudianteSeleccionado.nombre,
@@ -948,6 +1016,7 @@ function InstrumentosPage({
       porcentajeObtenido: porcentaje,
       puntosObtenidos: calificacion,
       valorMaximo,
+      estado: noEntrego ? "no_entrego" : "evaluado",
       evaluacionId: instrumentoAplicar.evaluacionId,
       planificacionId: instrumentoAplicar.planificacionId,
       estrategia: instrumentoAplicar.estrategia || "",
@@ -958,6 +1027,7 @@ function InstrumentosPage({
 
     const instrumentoActualizado = {
       ...instrumentoAplicar,
+      valorMaximo,
       usos: (instrumentoAplicar.usos || 0) + 1,
       estado: instrumentoAplicar.estado === "Borrador" ? "Activo" : instrumentoAplicar.estado,
       aplicaciones: [...(instrumentoAplicar.aplicaciones || []).filter((item) => item.estudianteId !== registro.estudianteId), registro],
@@ -992,10 +1062,12 @@ function InstrumentosPage({
           estudianteId: registro.estudianteId,
           estudianteNombre: registro.estudiante,
           puntajeObtenido: calificacion,
-          estado: "evaluado",
+          estado: noEntrego ? "no_entrego" : "evaluado",
           observacionDocente: registro.observacion,
         }],
       }).catch(async (error) => {
+        // El puente legacy solo sabe escribir notas; un "No entregó" no tiene nota
+        if (noEntrego) throw error;
         console.warn("[Instrumentos] Hilo pedagógico no disponible, usando puente legacy:", error);
         await enviarNotaAlRegistro({
           cursoId:     instrumentoActualizado.cursoId || instrumentoActualizado.vinculacion?.cursoId || "",
@@ -1019,19 +1091,26 @@ function InstrumentosPage({
       });
       const avisosHilo = resultadoHilo?.avisos || [];
       if (resultadoHilo?.errores?.length) {
+        // El modal se queda abierto con el error a la vista, para reintentar
         setMensaje({ tipo: "error", texto: resultadoHilo.errores[0].mensaje });
-      } else if (avisosHilo.length) {
+        return;
+      }
+      if (avisosHilo.length) {
         setMensaje({ tipo: "error", texto: mensajeAvisosExpediente(avisosHilo) });
       } else {
-        setMensaje({ tipo: "success", texto: "Evaluación guardada, evidencia creada y Registro actualizado." });
+        setMensaje({ tipo: "success", texto: textoGuardadoAplicacion({
+          noEntrego,
+          aspectoRegistroIds: instrumentoHilo.aspectoRegistroIds,
+          viaLegacy: resultadoHilo?.exitosos?.[0]?.modo === "legacy",
+        }) });
       }
       setModal(null);
       // E2d-2: el aviso del expediente se queda hasta cerrarlo; el resto, como antes.
-      if (!avisosHilo.length) setTimeout(() => setMensaje(null), 2500);
+      if (!avisosHilo.length) setTimeout(() => setMensaje(null), 5000);
     } catch (error) {
+      // El modal se queda abierto y el error se ve dentro hasta cerrarlo
       console.error("[Instrumentos] Error al guardar aplicación:", error);
       setMensaje({ tipo: "error", texto: `No se pudo guardar la evaluación: ${error.message || "revisa la conexión."}` });
-      setTimeout(() => setMensaje(null), 3500);
     } finally {
       setGuardandoAplicacion(false);
     }
@@ -1202,7 +1281,7 @@ function InstrumentosPage({
         </div>
       </section>
 
-      {mensaje && (
+      {mensaje && modal !== "aplicar" && (
         <div className={`instrumentos-alert ${mensaje.tipo}`}>
           {mensaje.texto}
           {mensaje.tipo === "error" && (
@@ -1678,7 +1757,14 @@ function InstrumentosPage({
                   </p>
                 ) : (
                   estudiantesAplicacion.map((estudiante) => (
-                    <button key={estudiante.id} className={estudianteAplicar === estudiante.id ? "estudiante-item active" : "estudiante-item"} onClick={() => setEstudianteAplicar(estudiante.id)}>
+                    <button key={estudiante.id} className={estudianteAplicar === estudiante.id ? "estudiante-item active" : "estudiante-item"} onClick={() => {
+                      // Decisión de César: al cambiar de estudiante se borran las marcas
+                      if (estudiante.id !== estudianteAplicar) {
+                        setEvaluacionAplicar(crearValorInicial(leerTipo(instrumentoAplicar)));
+                        setIntentoSinMarcar(false);
+                      }
+                      setEstudianteAplicar(estudiante.id);
+                    }}>
                       {estudiante.nombre}
                     </button>
                   ))
@@ -1703,8 +1789,8 @@ function InstrumentosPage({
                           <TrazaInstrumento trazabilidad={item.trazabilidad} />
                         </span>
                         <div>
-                          <button className={evaluacionAplicar[item.id] === true ? "toggle active" : "toggle"} onClick={() => setEvaluacionAplicar((prev) => ({ ...prev, [item.id]: true }))}>Sí</button>
-                          <button className={evaluacionAplicar[item.id] === false ? "toggle active" : "toggle"} onClick={() => setEvaluacionAplicar((prev) => ({ ...prev, [item.id]: false }))}>No</button>
+                          <button className={evaluacionAplicar[item.id] === true ? "toggle active" : "toggle"} onClick={() => setEvaluacionAplicar((prev) => ({ ...prev, [item.id]: prev[item.id] === true ? undefined : true }))}>Sí</button>
+                          <button className={evaluacionAplicar[item.id] === false ? "toggle active" : "toggle"} onClick={() => setEvaluacionAplicar((prev) => ({ ...prev, [item.id]: prev[item.id] === false ? undefined : false }))}>No</button>
                         </div>
                       </label>
                     ))}
@@ -1744,7 +1830,7 @@ function InstrumentosPage({
                         </div>
                         <div className="niveles">
                           {[4, 3, 2, 1].map((nivel) => (
-                            <button key={nivel} className={Number(evaluacionAplicar[criterio.id]) === nivel ? "nivel active" : "nivel"} onClick={() => setEvaluacionAplicar((prev) => ({ ...prev, [criterio.id]: nivel }))}>
+                            <button key={nivel} className={Number(evaluacionAplicar[criterio.id]) === nivel ? "nivel active" : "nivel"} onClick={() => setEvaluacionAplicar((prev) => ({ ...prev, [criterio.id]: Number(prev[criterio.id]) === nivel ? undefined : nivel }))}>
                               {etiquetaNivel(instrumentoAplicar.estructura, `nivel${nivel}`, `Nivel ${nivel}`)}
                               {criterio.puntajesNiveles?.[`nivel${nivel}`] ? ` · ${criterio.puntajesNiveles[`nivel${nivel}`]} pts` : ""}
                             </button>
@@ -1768,11 +1854,41 @@ function InstrumentosPage({
                   </div>
                 )}
 
+                <div ref={avisoAplicarRef} className="aplicar-pie">
+                {TIPOS_CON_BLOQUE.includes(leerTipo(instrumentoAplicar)) && (() => {
+                  const sinMarcar = filasSinMarcar(claseDeTipo(leerTipo(instrumentoAplicar)), instrumentoAplicar.estructura, evaluacionAplicar);
+                  const ponderado = TIPOS_CRITERIOS.includes(leerTipo(instrumentoAplicar))
+                    ? resultadoCriteriosPonderados(instrumentoAplicar.estructura, evaluacionAplicar)
+                    : null;
+                  return (
+                    <p className={sinMarcar.length && intentoSinMarcar ? "aplicar-total falta" : "aplicar-total"} aria-live="polite" role={sinMarcar.length && intentoSinMarcar ? "alert" : undefined}>
+                      {sinMarcar.length
+                        ? `Falta marcar: ${sinMarcar.join(", ")}`
+                        : ponderado
+                          ? `Total: ${ponderado.obtenido} / ${ponderado.maximo} pts (${ponderado.porcentaje} %)`
+                          : `Total: ${calcularResultado(instrumentoAplicar, evaluacionAplicar)} %`}
+                    </p>
+                  );
+                })()}
+
+                {mensaje && (
+                  <div className={`instrumentos-alert ${mensaje.tipo}`} role={mensaje.tipo === "error" ? "alert" : "status"}>
+                    {mensaje.texto}
+                    {mensaje.tipo === "error" && (
+                      <button type="button" aria-label="Cerrar aviso" onClick={() => setMensaje(null)}
+                        style={{ marginLeft: 10, background: "none", border: "none", color: "inherit", fontSize: 16, fontWeight: 700, cursor: "pointer" }}>×</button>
+                    )}
+                  </div>
+                )}
                 <div className="evaluacion-actions">
                   <button className="ghost-btn" onClick={() => setModal(null)}>Cancelar</button>
-                  <button className="primary-btn" onClick={guardarAplicacion} disabled={guardandoAplicacion || estudiantesAplicacion.length === 0}>
+                  <button className="ghost-btn" onClick={() => guardarAplicacion({ noEntrego: true })} disabled={guardandoAplicacion || estudiantesAplicacion.length === 0} title="No cuenta en la nota hasta que decidas (poner 0, otra oportunidad o excusa)">
+                    No entregó
+                  </button>
+                  <button className="primary-btn" onClick={() => guardarAplicacion()} disabled={guardandoAplicacion || estudiantesAplicacion.length === 0}>
                     {guardandoAplicacion ? "Guardando..." : "Guardar resultado"}
                   </button>
+                </div>
                 </div>
               </section>
             </div>
@@ -1854,6 +1970,15 @@ function InstrumentosPage({
           mensaje={confirmEliminar.mensaje}
           onConfirmar={() => { ejecutarEliminarInstrumento(confirmEliminar.id); setConfirmEliminar(null); }}
           onCancelar={() => setConfirmEliminar(null)}
+        />
+      )}
+
+      {confirmNoEntrego && (
+        <ModalConfirmacion
+          mensaje={confirmNoEntrego.mensaje}
+          textoConfirmar="Reemplazar"
+          onConfirmar={() => { setConfirmNoEntrego(null); guardarAplicacion({ noEntrego: true, confirmado: true }); }}
+          onCancelar={() => setConfirmNoEntrego(null)}
         />
       )}
     </div>
