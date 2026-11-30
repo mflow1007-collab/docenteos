@@ -128,6 +128,26 @@ await check("aviso: fallo del registro no dice «Mi Registro actualizado»", () 
   assert.match(m, /no se actualizó la nota en Mi Registro de Ana\./);
 });
 
+// Ruta por lotes (E2f): el registro del curso ilegible no escribe el resumen ni
+// los expedientes. El aviso nombra los dos, y solo esos dos: Mi Registro (notas
+// por indicador) sí quedó.
+await check("aviso: falló solo el resumen → lo nombra y no culpa al expediente", () => {
+  const m = mensajeAvisosExpediente([{ nombre: "Ana", fallosNube: ["resumen"] }]);
+  assert.equal(m, "⚠️ Evaluación guardada y Mi Registro actualizado, pero no se actualizó el resumen de la evaluación en el registro del curso de Ana. Revisa la conexión y vuelve a guardar la evaluación de ese estudiante.");
+});
+await check("aviso: falló solo el expediente → lo nombra y no menciona el resumen", () => {
+  const m = mensajeAvisosExpediente([{ nombre: "Ana", fallosNube: ["expediente"] }]);
+  assert.equal(m, "⚠️ Evaluación guardada y Mi Registro actualizado, pero no se actualizó el expediente de Ana. Revisa la conexión y vuelve a guardar la evaluación de ese estudiante.");
+});
+await check("aviso: registro del curso ilegible (resumen + expediente) nombra los dos", () => {
+  const m = mensajeAvisosExpediente([{ nombre: "Ana", fallosNube: ["resumen", "expediente"] }, { nombre: "Luis", fallosNube: ["resumen", "expediente"] }]);
+  assert.equal(m, "⚠️ Evaluación guardada y Mi Registro actualizado, pero no se actualizó el resumen de la evaluación en el registro del curso ni el expediente de Ana, Luis. Revisa la conexión y vuelve a guardar la evaluación de esos estudiantes.");
+});
+await check("aviso: nota + resumen + expediente se enumeran en orden", () => {
+  const m = mensajeAvisosExpediente([{ nombre: "Ana", fallosNube: ["nota", "resumen", "expediente"] }]);
+  assert.match(m, /^⚠️ La evaluación se guardó, pero no se actualizó la nota en Mi Registro, el resumen de la evaluación en el registro del curso ni el expediente de Ana\./);
+});
+
 console.error = errorOriginal;
 console.log(`\n${pasos} pasos, ${fallos} fallos`);
 process.exit(fallos ? 1 : 0);

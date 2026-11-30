@@ -113,8 +113,9 @@ const eyr = modoAula.slice(inicioEyR, modoAula.indexOf("\n};", inicioEyR));
 
 await check("evaluarYRegistrar: el puente ya no se traga el error y devuelve avisos", () => {
   assert.doesNotMatch(eyr, /console\.warn\(`\[evaluarYRegistrar\] Puente legacy/);
-  // Integración con main (lotes): el fallo del puente se avisa por estudiante
-  assert.match(eyr, /fallosNube: \["puente"\]/);
+  // Integración con main (lotes): el fallo del puente se avisa por estudiante,
+  // nombrando el resumen y el expediente (no se sabe cuál llegó a guardarse)
+  assert.match(eyr, /fallosNube: \["resumen", "expediente"\]/);
   assert.match(eyr, /avisos\.push\(/);
   assert.match(eyr, /return \{ exitosos, errores, avisos \};/);
 });

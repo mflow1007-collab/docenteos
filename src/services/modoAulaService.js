@@ -268,13 +268,14 @@ export const evaluarYRegistrar = async ({ instrumento, aplicaciones = [], claseT
         },
       })),
     }).catch((error) => {
-      // E2d-2: un fallo inesperado del puente también se avisa por estudiante
+      // E2d-2: un fallo inesperado del puente también se avisa por estudiante.
+      // No se sabe qué llegó a guardarse: se nombran el resumen y el expediente.
       console.error("[evaluarYRegistrar] Puente legacy falló:", error);
       return {
         avisos: evaluados.map(({ aplicacion, resultado }) => ({
           estudianteId: resultado.estudianteId,
           nombre: resultado.estudianteNombre || aplicacion.estudianteNombre || aplicacion.estudianteId,
-          fallosNube: ["puente"],
+          fallosNube: ["resumen", "expediente"],
         })),
       };
     });

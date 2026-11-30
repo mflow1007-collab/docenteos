@@ -11,7 +11,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { registerHooks } from "node:module";
 
-const g = globalThis.__b = { docs: new Map(), lecturas: 0, escrituras: 0, lotes: 0, rondas: 0, fallaLectura: "", fallaLote: "", fallaDoc: "", fallaEscritura: "" };
+const g = globalThis.__b = { docs: new Map(), lecturas: 0, escrituras: 0, lotes: 0, rondas: 0, fallaLectura: "", fallaLote: "", fallaDoc: "", fallaEscritura: "", intentos: [] };
 const local = new Map(); let localEscrituras = 0;
 globalThis.localStorage = { getItem: (k) => local.get(k) ?? null, setItem: (k, v) => { localEscrituras += 1; local.set(k, v); }, removeItem: (k) => local.delete(k) };
 
@@ -40,10 +40,10 @@ const FIRESTORE = `
   export const getDoc = async (r) => { g.lecturas += 1; await red(); if (g.fallaDoc && r.path.includes(g.fallaDoc)) throw new Error("sin conexión"); return foto(r.path); };
   export const getDocs = async (q) => { g.lecturas += 1; await red(); if (g.fallaLectura && q.path.includes(g.fallaLectura)) throw new Error("sin conexión");
     const docs = [...g.docs.keys()].filter((r) => r.startsWith(q.path + "/") && !r.slice(q.path.length + 1).includes("/") && (q.w || []).every((f) => g.docs.get(r)[f.c] === f.v)).map(foto); return { docs, forEach: (f) => docs.forEach(f) }; };
-  export const setDoc = async (r, d, o) => { revisar(d); g.escrituras += 1; await red(); if (g.fallaEscritura && r.path.includes(g.fallaEscritura)) throw new Error("no cabe en Firestore"); poner(r, d, o); };
+  export const setDoc = async (r, d, o) => { revisar(d); g.intentos.push(r.path); g.escrituras += 1; await red(); if (g.fallaEscritura && r.path.includes(g.fallaEscritura)) throw new Error("no cabe en Firestore"); poner(r, d, o); };
   export const updateDoc = async (r, d) => { g.escrituras += 1; await red(); if (!g.docs.has(r.path)) throw Object.assign(new Error("no existe"), { code: "not-found" }); poner(r, d, { merge: true }); };
   export const addDoc = async () => ({}), deleteDoc = async () => {};
-  export const writeBatch = () => { const l = []; return { set: (r, d, o) => { revisar(d); l.push([r, d, o]); }, commit: async () => {
+  export const writeBatch = () => { const l = []; return { set: (r, d, o) => { revisar(d); g.intentos.push(r.path); l.push([r, d, o]); }, commit: async () => {
     if (l.length > 500) throw new Error("más de 500 escrituras"); g.lotes += 1; g.escrituras += l.length; await red();
     if (g.fallaLote && l.some(([r]) => r.path.includes(g.fallaLote))) throw new Error("permiso denegado"); l.forEach((x) => poner(...x)); } }; };`;
 // Lo demás que importen los servicios no se usa aquí: se completa para que cargue
@@ -79,11 +79,13 @@ const check = async (n, fn) => { try { await fn(); pasos += 1; console.log(`  �
 const IND = ["I1", "I2", "I3"];
 const curso = "usuarios/u1/cursos/c1";
 const empezar = () => {
-  g.docs.clear(); local.clear(); Object.assign(g, { fallaLectura: "", fallaLote: "", fallaDoc: "", fallaEscritura: "" });
+  g.docs.clear(); local.clear(); Object.assign(g, { fallaLectura: "", fallaLote: "", fallaDoc: "", fallaEscritura: "", intentos: [] });
   IND.forEach((id, i) => g.docs.set(`${curso}/registroAspectos/p_${id}`, { planificacionId: "p", indicadorId: id, puntajeMaximo: [34, 33, 33][i], estado: "activo", orden: i }));
 };
 const instrumento = (id = "ins-d6", extra = {}) => ({ id, nombre: "Lista (Anexo B)", tipo: "Lista de cotejo", valorMaximo: 100, cursoId: "c1", planificacionId: "p", claseId: "clase-s2-d6", periodo: "Periodo 1", indicadorIds: IND, aspectoRegistroIds: IND.map((i) => `p_${i}`), indicadores: [], ...extra });
 const alumnos = (n, puntos = (i) => 50 + i) => Array.from({ length: n }, (_, i) => ({ estudianteId: `e${i}`, estudianteNombre: `Est ${i}`, puntajeObtenido: puntos(i) }));
+// Escrituras intentadas (setDoc o puestas en un lote, aunque el lote falle) en una ruta
+const intentosEn = (t) => g.intentos.filter((p) => p.includes(t)).length;
 const nota = (e, i = "I1") => g.docs.get(`${curso}/registroNotas/${e}_p_${i}`);
 const contar = async (fn) => { Object.assign(g, { lecturas: 0, escrituras: 0, lotes: 0, rondas: 0 }); localEscrituras = 0; const r = await fn(); return { r, rondas: g.rondas, lotes: g.lotes, lecturas: g.lecturas, escrituras: g.escrituras, local: localEscrituras }; };
 
@@ -168,13 +170,15 @@ await check("el registro ya no guarda en cada estudiante la copia de las evidenc
   assert.equal(Object.values(registro.notasEstudiantes).filter((n) => "fuenteInstrumentos" in n).length, 0);
   assert.ok(JSON.stringify(registro).length < 120 * 1024, `${Math.round(JSON.stringify(registro).length / 1024)} KB`);
 });
-await check("si el resumen del registro no se guarda, las notas sí y se avisa (antes solo consola)", async () => {
+await check("si el resumen del registro no se guarda, las notas sí, los expedientes no, y se avisa", async () => {
   empezar(); g.fallaEscritura = "registrosCalificaciones";
   const r = await evaluarYRegistrar({ instrumento: instrumento(), aplicaciones: alumnos(2) });
   assert.deepEqual([r.exitosos.length, r.errores], [2, []]);
-  // Integración E2d-2 (2026-11-30): avisos por estudiante para mensajeAvisosExpediente
-  assert.deepEqual(r.avisos.map((a) => [a.estudianteId, a.fallosNube]), [["e0", ["puente"]], ["e1", ["puente"]]]);
+  // Avisos por estudiante para mensajeAvisosExpediente: qué falló de verdad
+  assert.deepEqual(r.avisos.map((a) => [a.estudianteId, a.fallosNube]), [["e0", ["resumen", "expediente"]], ["e1", ["resumen", "expediente"]]]);
   assert.ok(nota("e0") && nota("e1"), "las notas por indicador quedaron");
+  // Como la ruta de un estudiante: sin resumen guardado no se escriben expedientes
+  assert.equal(intentosEn("/expedientesEstudiantes/"), 0, "ninguna escritura de expedientes");
 });
 await check("si no se puede leer el registro, no se escribe encima (la asistencia se conserva)", async () => {
   empezar();
@@ -183,8 +187,10 @@ await check("si no se puede leer el registro, no se escribe encima (la asistenci
   const r = await evaluarYRegistrar({ instrumento: instrumento(), aplicaciones: alumnos(2) });
   assert.equal(r.exitosos.length, 2);
   // Integración E2d-2/E2f: no se escribe nada (ni resumen ni expedientes) y se avisa a cada uno
-  assert.deepEqual(r.avisos.map((a) => [a.estudianteId, a.fallosNube]), [["e0", ["puente", "expediente"]], ["e1", ["puente", "expediente"]]]);
+  assert.deepEqual(r.avisos.map((a) => [a.estudianteId, a.fallosNube]), [["e0", ["resumen", "expediente"]], ["e1", ["resumen", "expediente"]]]);
   assert.deepEqual(g.docs.get("registrosCalificaciones/u1_c1"), { asistencia: [{ id: "e0", meses: { Agosto: "P" } }], observaciones: { e0: "nota" } });
+  assert.equal(intentosEn("registrosCalificaciones/"), 0, "ninguna escritura del registro");
+  assert.equal(intentosEn("/expedientesEstudiantes/"), 0, "ninguna escritura de expedientes");
 });
 // Integración E2d (2026-11-30): un expediente que no se puede leer no se
 // recrea vacío (borraría su historial): ese estudiante sale del lote y se avisa.
@@ -198,6 +204,24 @@ await check("si el expediente de uno no se puede leer, sale del lote con aviso y
   assert.deepEqual(r.avisos.map((a) => [a.estudianteId, a.fallosNube]), [["e0", ["expediente"]]]);
   assert.deepEqual(g.docs.get("usuarios/u1/expedientesEstudiantes/c1_e0"), { evidencias: [{ id: "vieja" }], timeline: [{ id: "vieja" }] }, "no se recreó ni se borró su historial");
   assert.ok(g.docs.get("usuarios/u1/expedientesEstudiantes/c1_e1")?.evidencias?.length, "el otro sí se guardó");
+});
+await check("si falla el lote de expedientes, cada estudiante recibe su aviso «expediente»", async () => {
+  empezar(); g.fallaLote = "/expedientesEstudiantes/";
+  const r = await evaluarYRegistrar({ instrumento: instrumento(), aplicaciones: alumnos(3) });
+  assert.deepEqual([r.exitosos.length, r.errores], [3, []]);
+  assert.deepEqual(r.avisos.map((a) => [a.estudianteId, a.fallosNube]), [["e0", ["expediente"]], ["e1", ["expediente"]], ["e2", ["expediente"]]]);
+  assert.equal([...g.docs.keys()].filter((k) => k.includes("/expedientesEstudiantes/")).length, 0, "el lote no dejó nada a medias");
+  assert.ok(g.docs.get("registrosCalificaciones/u1_c1"), "el resumen sí se guardó");
+});
+await check("un estudiante repetido escribe su expediente una sola vez (gana el último)", async () => {
+  empezar();
+  const r = await evaluarYRegistrar({ instrumento: instrumento(), aplicaciones: [...alumnos(2, () => 40), { estudianteId: "e0", estudianteNombre: "Est 0", puntajeObtenido: 90 }] });
+  assert.deepEqual(r.avisos, []);
+  assert.equal(intentosEn("/expedientesEstudiantes/c1_e0"), 1, "una sola escritura de su expediente");
+  assert.equal(intentosEn("/expedientesEstudiantes/c1_e1"), 1);
+  const exp = g.docs.get("usuarios/u1/expedientesEstudiantes/c1_e0");
+  assert.equal(exp.evidencias.length, 1);
+  assert.equal(exp.evidencias[0].calificacion.obtenida, 90, "gana el último");
 });
 await check("sin fallos no hay avisos", async () => {
   empezar();

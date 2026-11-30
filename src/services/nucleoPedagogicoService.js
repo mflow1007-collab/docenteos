@@ -573,12 +573,16 @@ export const sincronizarEvaluacionPedagogica = async ({ instrumento, aplicacion,
  * vez, pone a todos los estudiantes y lo guarda una vez; los expedientes van en lotes.
  * Nunca falla en silencio: devuelve `avisos` por estudiante con lo que no se
  * guardó, en la forma de E2d-2 ({ estudianteId, nombre, fallosNube }) para
- * mensajeAvisosExpediente. "puente" = resumen de la evaluación en el registro;
- * "expediente" = su expediente.
+ * mensajeAvisosExpediente. "resumen" = resumen de la evaluación en el registro
+ * del curso; "expediente" = su expediente.
+ * Un estudiante repetido en `evaluados` cuenta una vez: gana el último.
  * @param {Array} evaluados  [{ aplicacion, evidenciaDelResultado }]
  * @returns {{ avisos: Array<{ estudianteId, nombre, fallosNube: string[] }> }}
  */
-export const sincronizarEvaluacionesPedagogicas = async ({ instrumento, evaluados = [], cursoId }) => {
+export const sincronizarEvaluacionesPedagogicas = async ({ instrumento, evaluados: todos = [], cursoId }) => {
+  // Un estudiante dos veces daría dos escrituras de su expediente en el lote,
+  // cada una fusionada sobre la misma lectura: gana el último.
+  const evaluados = [...new Map(todos.map((e) => [String(e.aplicacion.estudianteId), e])).values()];
   if (!evaluados.length) return { avisos: [] };
   const porEstudiante = new Map();
   const avisar = (aplicacion, fallo) => {
@@ -598,7 +602,7 @@ export const sincronizarEvaluacionesPedagogicas = async ({ instrumento, evaluado
     // E2f: sin leerlo, guardarlo pisaría la asistencia y las observaciones del
     // curso. No se escribe nada (ni resumen ni expedientes) y se avisa a todos.
     console.error("[nucleo] No se pudo leer el registro del curso; no se escribe nada:", error);
-    evaluados.forEach(({ aplicacion }) => { avisar(aplicacion, "puente"); avisar(aplicacion, "expediente"); });
+    evaluados.forEach(({ aplicacion }) => { avisar(aplicacion, "resumen"); avisar(aplicacion, "expediente"); });
     return { avisos: avisos() };
   }
   const registroActual = leido?.data || {};
@@ -615,8 +619,11 @@ export const sincronizarEvaluacionesPedagogicas = async ({ instrumento, evaluado
       notasEstudiantes: acumulado.notasEstudiantes, evaluacionesInstrumentos: acumulado.evaluacionesInstrumentos,
     });
   } catch (error) {
-    console.error("[nucleo] El resumen del registro del curso no se guardó:", error);
-    evaluados.forEach(({ aplicacion }) => avisar(aplicacion, "puente"));
+    // Como en la ruta de un estudiante: si el resumen no se guarda, los
+    // expedientes tampoco (su promedio sale de ese resumen).
+    console.error("[nucleo] El resumen del registro del curso no se guardó; no se escriben expedientes:", error);
+    evaluados.forEach(({ aplicacion }) => { avisar(aplicacion, "resumen"); avisar(aplicacion, "expediente"); });
+    return { avisos: avisos() };
   }
   if (!auth?.currentUser || !db) return { avisos: avisos() };
 
