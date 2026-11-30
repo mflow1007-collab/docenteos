@@ -846,7 +846,12 @@
   inset: 0;
   background: rgba(15, 23, 42, 0.56);
   display: grid;
-  place-items: center;
+  /* El centrado vertical lo dan los margin-block: auto del modal: si el modal
+     es más alto que la pantalla (laptop), arranca arriba y se puede desplazar
+     hasta el botón de guardar sin que la cabecera quede cortada. */
+  place-items: start center;
+  overflow-y: auto;
+  overscroll-behavior: contain;
   padding: 18px;
   z-index: 1400;
 }
@@ -858,6 +863,7 @@
   border: 1px solid #dbeafe;
   box-shadow: 0 28px 80px rgba(15, 23, 42, 0.24);
   padding: 20px;
+  margin-block: auto;
 }
 
 .modal-card-instrumentos.wide { width: min(1180px, 100%); }
