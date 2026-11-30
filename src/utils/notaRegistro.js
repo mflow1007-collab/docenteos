@@ -32,7 +32,7 @@ const esNumero = (v) => v !== "" && v !== null && v !== undefined && Number.isFi
 export const aplicarAjusteManual = (nueva, previa) => {
   if (!previa?.ajusteManual) return nueva;
   const desactualizado = esNumero(previa.valorObtenido) && esNumero(nueva.valorCalculado)
-    ? Number(previa.valorObtenido) !== Number(nueva.valorCalculado)
+    ? Math.round(Number(previa.valorObtenido)) !== Math.round(Number(nueva.valorCalculado))
     : Boolean(previa.desactualizado);
   return {
     ...nueva,

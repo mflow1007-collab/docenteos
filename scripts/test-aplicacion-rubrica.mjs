@@ -228,6 +228,20 @@ prueba("el aviso de la página flota fijo abajo a la derecha; éxito dura 5 s", 
   assert.ok(!/setMensaje\(null\), (2000|2500|3500)\)/.test(fuente), "queda un éxito con menos de 5 s");
 });
 
+prueba("máximo con notas: Aplicar pregunta antes de escribir y no lo cambia en silencio", () => {
+  const i = guardar.indexOf("conflictoMaximo(");
+  assert.ok(i > -1 && i < guardar.indexOf("guardarInstrumentoFirestore"));
+  assert.ok(guardar.includes("setConflictoAplicar(conflicto);\n      return;"));
+  assert.ok(fuente.includes(">Corregir máximo</button>") && fuente.includes("`Dejar en ${conflictoAplicar.guardado}`"));
+});
+
+prueba("editar un instrumento: pregunta si cambia el máximo con notas y conserva aplicaciones y usos", () => {
+  const editar = fuente.slice(fuente.indexOf("const guardarInstrumento = async"), fuente.indexOf("const duplicarInstrumento"));
+  assert.ok(editar.includes("conflictoMaximo(") && editar.includes("setConfirmMaximoEdicion(conflicto);\n      return;"));
+  assert.ok(editar.includes("aplicaciones: draft.aplicaciones || original?.aplicaciones || []"));
+  assert.ok(editar.includes("usos: draft.usos ?? original?.usos ?? 0"));
+});
+
 prueba("la página usa textoGuardadoAplicacion con los aspectos del instrumento", () => {
   assert.ok(guardar.includes("textoGuardadoAplicacion({") && guardar.includes("aspectoRegistroIds: instrumentoHilo.aspectoRegistroIds"));
 });

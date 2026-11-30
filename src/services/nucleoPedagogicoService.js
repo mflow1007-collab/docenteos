@@ -39,20 +39,31 @@ const indicePeriodoRegistro = (periodo = "") => {
   return Math.min(3, Math.max(0, indice));
 };
 
-const consolidarEvaluacionInstrumentos = (evaluacion) => {
+// 2.ª entrega (2026-11-30): el máximo de cada estudiante suma solo los
+// instrumentos que tiene evaluados (antes, todos los de la evaluación: con 1
+// de 2 aplicados, su porcentaje salía a la mitad). Sin nada evaluado: null.
+export const consolidarEvaluacionInstrumentos = (evaluacion) => {
   const instrumentos = Object.values(evaluacion.instrumentos || {});
   const valorTotal = instrumentos.reduce((total, instrumento) => total + (Number(instrumento.valorMaximo) || 0), 0);
+  const maximoDe = (instrumentoId, aplicacion) => Number(aplicacion?.valorMaximo)
+    || Number(evaluacion.instrumentos?.[instrumentoId]?.valorMaximo) || 0;
   const estudiantes = Object.fromEntries(
     Object.entries(evaluacion.estudiantes || {}).map(([estudianteId, estudiante]) => {
-      const aplicaciones = Object.values(estudiante.instrumentos || {});
-      const obtenido = aplicaciones.reduce((total, aplicacion) => total + (Number(aplicacion.puntosObtenidos) || 0), 0);
-      const porcentaje = valorTotal > 0 ? Math.round((obtenido / valorTotal) * 100) : 0;
+      const evaluadas = Object.entries(estudiante.instrumentos || {}).filter(([, aplicacion]) => {
+        const puntos = aplicacion?.puntosObtenidos;
+        return (aplicacion?.estado || "evaluado") === "evaluado"
+          && puntos !== null && puntos !== undefined && puntos !== ""
+          && Number.isFinite(Number(puntos));
+      });
+      const obtenido = evaluadas.reduce((total, [, aplicacion]) => total + Number(aplicacion.puntosObtenidos), 0);
+      const maximo = evaluadas.reduce((total, [id, aplicacion]) => total + maximoDe(id, aplicacion), 0);
+      const porcentaje = maximo > 0 ? Math.round((obtenido / maximo) * 100) : null;
       return [
         estudianteId,
         {
           ...estudiante,
           totalObtenido: obtenido,
-          totalMaximo: valorTotal,
+          totalMaximo: maximo,
           porcentaje,
         },
       ];
@@ -381,10 +392,16 @@ const ponerEvaluacionEnRegistro = (registroActual, { instrumento, aplicacion, cu
   const estudianteConsolidado = evaluacionConAplicacion.estudiantes[aplicacion.estudianteId];
   const notasEstudiantes = { ...(registroActual.notasEstudiantes || {}) };
   const periodoIdx     = indicePeriodoRegistro(instrumento.periodo);
-  const competenciaIdx = Math.max(0, Number(instrumento.competenciaIndex ?? 0));
+  // 2.ª entrega: la columna sale de los indicadores (una sola competencia). Sin
+  // índice válido NO se escribe la celda: nunca C1 por defecto.
+  const indiceBruto = instrumento.competenciaIndex;
+  const competenciaIdx = indiceBruto === null || indiceBruto === undefined || indiceBruto === ""
+    || !Number.isInteger(Number(indiceBruto)) || Number(indiceBruto) < 0
+    ? null
+    : Number(indiceBruto);
   const cantidadCompetencias = Math.max(
     4,
-    competenciaIdx + 1,
+    (competenciaIdx ?? 0) + 1,
     Number(instrumento.totalCompetencias || 0),
     registroActual.competenciasCantidad || 0,
     // No recortar lo guardado (antes dejaba en 4 un registro de 7 columnas)
@@ -401,7 +418,9 @@ const ponerEvaluacionEnRegistro = (registroActual, { instrumento, aplicacion, cu
   });
   // Regla 12: nunca pisar una celda ajustada/manual — solo actualizar el
   // cálculo y marcarla desactualizada para que el docente decida.
-  if (!evidenciaDelResultado) {
+  const celdaOmitida = !evidenciaDelResultado
+    && (competenciaIdx === null || estudianteConsolidado.porcentaje === null);
+  if (!evidenciaDelResultado && !celdaOmitida) {
     competencias[competenciaIdx].periodos[periodoIdx] = aplicarNotaEnCelda(
       competencias[competenciaIdx].periodos[periodoIdx],
       estudianteConsolidado.porcentaje,
@@ -422,7 +441,7 @@ const ponerEvaluacionEnRegistro = (registroActual, { instrumento, aplicacion, cu
     [evaluacionId]: evaluacionConAplicacion,
   };
 
-  return { notasEstudiantes, evaluacionesInstrumentos, evaluacionConAplicacion, estudianteConsolidado, evidencia, aspectoId };
+  return { notasEstudiantes, evaluacionesInstrumentos, evaluacionConAplicacion, estudianteConsolidado, evidencia, aspectoId, celdaOmitida };
 };
 
 const guardarRegistroConEvaluaciones = ({ instrumento, cursoIdRegistro, registroActual, notasEstudiantes, evaluacionesInstrumentos }) =>
@@ -469,7 +488,7 @@ export const sincronizarEvaluacionPedagogica = async ({ instrumento, aplicacion,
     return { evaluacion: null, evidencia: null, registro: null, fallosNube: ["registro"] };
   }
   const registroActual = leido?.data || {};
-  const { notasEstudiantes, evaluacionesInstrumentos, evaluacionConAplicacion, estudianteConsolidado, evidencia, aspectoId } =
+  const { notasEstudiantes, evaluacionesInstrumentos, evaluacionConAplicacion, estudianteConsolidado, evidencia, aspectoId, celdaOmitida } =
     ponerEvaluacionEnRegistro(registroActual, { instrumento, aplicacion, cursoIdRegistro, evidenciaDelResultado });
   await guardarRegistroConEvaluaciones({ instrumento, cursoIdRegistro, registroActual, notasEstudiantes, evaluacionesInstrumentos });
 
@@ -544,6 +563,8 @@ export const sincronizarEvaluacionPedagogica = async ({ instrumento, aplicacion,
     evidencia,
     registro: notasEstudiantes[aplicacion.estudianteId],
     fallosNube,
+    // 2.ª entrega: true si no se escribió la celda de la C.F. (sin competencia única)
+    celdaOmitida,
   };
 };
 

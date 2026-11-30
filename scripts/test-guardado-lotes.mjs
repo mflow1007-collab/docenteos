@@ -95,7 +95,8 @@ await check("35 estudiantes: todos con resultado, notas, evidencia y expediente"
   assert.deepEqual([exitosos.length, errores], [35, []]);
   const hay = (t) => [...g.docs.keys()].filter((k) => k.includes(t)).length;
   assert.deepEqual([hay("/instrumentoResultados/"), hay("/registroNotas/"), hay("/evidenciasPedagogicas/"), hay("/evidencias/evi-"), hay("/expedientesEstudiantes/")], [35, 105, 35, 35, 35]);
-  assert.equal(nota("e20").valorObtenido, Math.round(0.7 * 34));
+  // 2.ª entrega (2026-11-30): puntos del aspecto con 2 decimales (antes Math.round)
+  assert.equal(nota("e20").valorObtenido, 23.8);
   assert.deepEqual(g.docs.get("usuarios/u1/instrumentoResultados/ins-d6__e0").evidenciasIds, ["evi-ins-d6__e0"], "vínculo resultado ↔ evidencia");
   const registro = g.docs.get("registrosCalificaciones/u1_c1");
   assert.equal(Object.keys(Object.values(registro.evaluacionesInstrumentos)[0].estudiantes).length, 35, "resumen con los 35");
@@ -110,8 +111,8 @@ await check("las esperas de red no crecen con el número de estudiantes", async 
 await check("la segunda clase se suma y una corrección reemplaza solo la suya", async () => {
   empezar();
   const poner = (id, p) => evaluarYRegistrar({ instrumento: instrumento(id), aplicaciones: alumnos(3, () => p) });
-  await poner("ins-d6", 60); await poner("ins-d7", 100); assert.equal(nota("e0").valorObtenido, Math.round(0.8 * 34));
-  await poner("ins-d6", 80); assert.equal(nota("e2").valorObtenido, Math.round(0.9 * 34));
+  await poner("ins-d6", 60); await poner("ins-d7", 100); assert.equal(nota("e0").valorObtenido, 27.2);
+  await poner("ins-d6", 80); assert.equal(nota("e2").valorObtenido, 30.6);
 });
 await check("el ajuste manual del docente no se pisa (regla 12)", async () => {
   empezar(); await evaluarYRegistrar({ instrumento: instrumento(), aplicaciones: alumnos(2) });

@@ -49,25 +49,34 @@ export function calcularResumenEstudiante(notas) {
     : 0;
   const cf = Math.round(cfExacto);
 
+  // 2.ª entrega (2026-11-30): sin la nota de la completiva, la C.C.F. no se
+  // calcula (null → «—») y la situación es «Pendiente de completiva», no
+  // «Reprobado». Un 0 escrito sí es una nota.
+  const vacio = (v) => v === "" || v === null || v === undefined || !Number.isFinite(Number(v));
+  const completivaPendiente = vacio(notas.ceCompletiva);
   const ceComp  = Number(notas.ceCompletiva)     || 0;
   const p50cf   = cf > 0     ? Math.round(cf * 0.5)     : 0;
   const p50cec  = ceComp > 0 ? Math.round(ceComp * 0.5) : 0;
-  const ccf     = p50cf + p50cec;
 
   const ceExtra  = Number(notas.ceExtraordinaria) || 0;
   const p30cf    = cf > 0      ? Math.round(cf * 0.3)       : 0;
   const p70ceex  = ceExtra > 0 ? Math.round(ceExtra * 0.7)  : 0;
-  const cexf     = p30cf + p70ceex;
+  const cexfBruto = p30cf + p70ceex;
 
   const necesitaComp  = cf > 0 && cf < 70;
-  const necesitaExtra = necesitaComp && ccf > 0 && ccf < 70;
+  const pendienteComp = necesitaComp && completivaPendiente;
+  const ccf           = pendienteComp ? null : p50cf + p50cec;
+  const necesitaExtra = necesitaComp && ccf !== null && ccf < 70;
+  // Mientras la completiva esté pendiente, la extraordinaria tampoco aplica
+  const cexf          = pendienteComp ? null : cexfBruto;
 
   let situacion = cf > 0 ? "Reprobado" : "—";
   let aprobado = false, reprobado = false;
-  if      (cf >= 70)   { situacion = "Aprobado";       aprobado = true; }
-  else if (ccf >= 70)  { situacion = "Completiva";     aprobado = true; }
-  else if (cexf >= 70) { situacion = "Extraordinaria"; aprobado = true; }
-  else if (cf > 0)     { reprobado = true; }
+  if      (cf >= 70)        { situacion = "Aprobado";       aprobado = true; }
+  else if (pendienteComp)   { situacion = "Pendiente de completiva"; }
+  else if (ccf >= 70)       { situacion = "Completiva";     aprobado = true; }
+  else if (cexf >= 70)      { situacion = "Extraordinaria"; aprobado = true; }
+  else if (cf > 0)          { reprobado = true; }
 
   return { compAvgs, cfExacto, cf, ccf, cexf, necesitaComp, necesitaExtra, situacion, aprobado, reprobado };
 }

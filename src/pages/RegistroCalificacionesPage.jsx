@@ -15,7 +15,7 @@ import {
   obtenerRegistroNotas,
 } from "../firebase";
 import { avisosGradoDelCurso } from "../services/planCurso.js";
-import { evidenciasVigentes, validarPonderacion } from "../services/hiloPedagogico.js";
+import { dosDecimales, evidenciasVigentes, validarPonderacion } from "../services/hiloPedagogico.js";
 import { obtenerAvanceCurricular, obtenerResultadosCurso } from "../services/avanceCurricularService.js";
 import { obtenerActividadesPorCurso } from "../services/actividadesService.js";
 import { construirInformeCurso, htmlInformeCurso, periodoDeFecha } from "../services/informesSeguimiento.js";
@@ -824,7 +824,7 @@ function RegistroPage({
     const notas = aspectosActivos.map((aspecto) => obtenerNotaAspecto(estudianteId, aspecto.aspectoId));
     const notasValidas = notas.filter((nota) => nota && nota.valorObtenido !== "" && nota.valorObtenido !== null && nota.valorObtenido !== undefined);
     const pendientes = aspectosActivos.length - notasValidas.length;
-    const totalObtenido = notasValidas.reduce((total, nota) => total + (Number(nota.valorObtenido) || 0), 0);
+    const totalObtenido = dosDecimales(notasValidas.reduce((total, nota) => total + (Number(nota.valorObtenido) || 0), 0));
     const totalMaximo = aspectosActivos.reduce((total, aspecto) => total + (Number(aspecto.puntajeMaximo) || 0), 0);
     const porcentaje = totalMaximo > 0 ? Math.round((totalObtenido / totalMaximo) * 100) : 0;
     return { totalObtenido, totalMaximo, porcentaje, pendientes };
@@ -2148,6 +2148,7 @@ function RegistroPage({
                                     type="number"
                                     min="0"
                                     max={aspecto.puntajeMaximo || 0}
+                                    step="any"
                                     value={nota?.valorObtenido ?? ""}
                                     placeholder="Pendiente"
                                     onChange={(e) => actualizarNotaAspecto(estudiante, aspecto, e.target.value)}
@@ -2157,7 +2158,7 @@ function RegistroPage({
                                 {/* Origen de la nota (hilo pedagógico) */}
                                 {nota?.desactualizado ? (
                                   <small style={{ display: "block", color: "#b45309", fontWeight: 700 }}>
-                                    ⚠️ Nuevo cálculo: {nota.valorCalculado}
+                                    ⚠️ Nuevo cálculo: {dosDecimales(nota.valorCalculado)}
                                     <button
                                       type="button"
                                       className="mini-btn"
@@ -2170,7 +2171,7 @@ function RegistroPage({
                                   </small>
                                 ) : nota?.ajusteManual ? (
                                   <small style={{ display: "block", color: "#6d28d9" }} title={nota.motivoAjuste || "Ajuste manual"}>
-                                    ✏️ Editada{nota.valorCalculado !== undefined && nota.valorCalculado !== null ? ` (auto: ${nota.valorCalculado})` : ""}
+                                    ✏️ Editada{nota.valorCalculado !== undefined && nota.valorCalculado !== null ? ` (auto: ${dosDecimales(nota.valorCalculado)})` : ""}
                                   </small>
                                 ) : nota?.origen === "instrumento" ? (
                                   <small style={{ display: "block", color: "#047857" }}>
@@ -2435,8 +2436,11 @@ function RegistroPage({
             const ceDisplay = cf >= 70 ? 0  : ccf >= 70 ? ceComp : cexf >= 70 ? ceExtra : 0;
             const p50cf    = cf > 0     ? Math.round(cf * 0.5)      : 0;
             const p50cec   = ceComp > 0 ? Math.round(ceComp * 0.5)  : 0;
-            const p30cf    = cf > 0     ? Math.round(cf * 0.3)      : 0;
-            const p70ceex  = ceExtra > 0 ? Math.round(ceExtra * 0.7) : 0;
+            // 2.ª entrega: con la completiva pendiente (cexf null) la extraordinaria
+            // no aplica: toda su columna va en «—», como la C.C.F.
+            const extraAplica = cexf !== null && cexf !== undefined;
+            const p30cf    = extraAplica && cf > 0      ? Math.round(cf * 0.3)      : 0;
+            const p70ceex  = extraAplica && ceExtra > 0 ? Math.round(ceExtra * 0.7) : 0;
             const estadoKey = situacion.toLowerCase().replace(/\s/g, "-");
 
             return (

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import ModalConfirmacion from "../components/ModalConfirmacion.jsx";
-import { obtenerCompetencias } from "../services/curriculumService.js";
+import { obtenerCompetenciasMallaCurso } from "../services/mallaCursoService.js";
+import { columnasDelRegistro } from "../utils/bloquesCompetencia.js";
 import { idEstudiante } from "../utils/idEstudiante.js";
 import {
   criteriosConPuntajeNumerico,
@@ -10,8 +11,17 @@ import {
   calificacionLibreVacia,
   confirmacionNoEntrego,
   textoGuardadoAplicacion,
+  competenciasDeIndicadores,
+  indiceCompetenciaUnica,
+  motivoSinCeldaLegacy,
+  columnasDeIndicadores,
+  tieneNotasEvaluadas,
+  conflictoMaximo,
+  textoConflictoMaximo,
+  maximoSegunDecision,
+  puntosSobreMaximo,
 } from "../utils/calculoAplicacion.js";
-import { obtenerResultado } from "../services/instrumentosService.js";
+import { obtenerResultado, obtenerResultadosPorInstrumento } from "../services/instrumentosService.js";
 import { crearResultadoId } from "../services/hiloPedagogico.js";
 import {
   obtenerPlanificacionesDetalladas,
@@ -176,7 +186,6 @@ const crearDraft = (tipo = "Rúbrica", curriculo = null) => ({
   descripcion: "",
   estado: "Borrador",
   curriculoId: curriculo?.id || "",
-  competenciaIndex: 0,
   estructura: crearEstructuraPorTipo(tipo),
 });
 
@@ -423,6 +432,46 @@ const claseDeTipo = (tipo) => {
   return "";
 };
 
+const recortar = (texto, max = 70) => (texto.length > max ? `${texto.slice(0, max - 1).trimEnd()}…` : texto);
+
+// 2.ª entrega: a qué competencia va la nota, según los indicadores (solo lectura)
+function TextoCompetenciaRegistro({ malla, indicadorIds, curso }) {
+  if (!indicadorIds.length) {
+    return <p className="competencia-aviso">Este instrumento no tiene indicadores: su nota no va a ninguna competencia del Registro.</p>;
+  }
+  if (malla.estado === "cargando") return <p>Cargando la malla del curso…</p>;
+  if (malla.estado !== "ok") {
+    return <p className="competencia-aviso">No hay malla para este curso: no se puede saber a qué competencia va la nota.</p>;
+  }
+  const destino = competenciasDeIndicadores(malla.competencias, indicadorIds);
+  // Las mismas columnas que muestra Mi Registro (los 4 bloques en Secundaria)
+  const registro = columnasDelRegistro(
+    malla.competencias.map((c) => ({
+      id: c.id,
+      nombre: c.descripcion || c.nombre || c.id,
+      competenciaFundamental: c.competenciaFundamental || c.fundamental || "",
+      indicadoresLogro: c.indicadoresLogro || [],
+    })),
+    { nivel: curso?.nivel || "Secundaria", area: curso?.area || curso?.asignatura || "" }
+  );
+  const columnas = columnasDeIndicadores(registro.columnas, destino);
+  return (
+    <>
+      {columnas.map((c) => (
+        <p key={c.id} title={c.nombres.join(" / ")}>
+          {`${c.id} — ${recortar(c.nombres.join(" / ") || c.id)}, por ${c.indicadores.join(", ")}`}
+        </p>
+      ))}
+      {destino.competencias.length > 1 && (
+        <p className="competencia-aviso">Evalúa varias competencias: si la nota va por el camino antiguo, no se escribe en la C.F.</p>
+      )}
+      {destino.sinCompetencia.length > 0 && (
+        <p className="competencia-aviso">{`Fuera de la malla: ${destino.sinCompetencia.join(", ")}`}</p>
+      )}
+    </>
+  );
+}
+
 function InstrumentosPage({
   cursos = [],
   cursoActivo = null,
@@ -453,27 +502,35 @@ function InstrumentosPage({
   const [mensaje, setMensaje] = useState(null);
   const busquedaRef = useRef(null);
   const statsRef = useRef(null);
-  const [competenciasCurso, setCompetenciasCurso] = useState([]);
+  // 2.ª entrega: competencias de la malla, con la misma función del Registro
+  const [mallaCurso, setMallaCurso] = useState({ estado: "cargando", competencias: [] });
   const [confirmEliminar, setConfirmEliminar] = useState(null); // { id, mensaje }
   const [confirmNoEntrego, setConfirmNoEntrego] = useState(null); // { mensaje }
   const avisoAplicarRef = useRef(null);
   const [intentoSinMarcar, setIntentoSinMarcar] = useState(false);
+  // 2.ª entrega: máximo guardado ≠ suma de criterios con notas ya puestas
+  const [conflictoAplicar, setConflictoAplicar] = useState(null); // { guardado, criterios }
+  const decisionesMaximoRef = useRef(new Map()); // instrumentoId → "corregir" | "dejar"
+  const [confirmMaximoEdicion, setConfirmMaximoEdicion] = useState(null); // { guardado, criterios }
   const aiCardRef = useRef(null);
 
   // El aviso del modal de Aplicar se trae a la vista (en una laptop el pie
   // puede quedar debajo del borde si el modal es más alto que la pantalla).
   useEffect(() => {
-    if (modal === "aplicar" && (mensaje || intentoSinMarcar)) avisoAplicarRef.current?.scrollIntoView?.({ block: "nearest" });
-  }, [modal, mensaje, intentoSinMarcar]);
+    if (modal === "aplicar" && (mensaje || intentoSinMarcar || conflictoAplicar)) avisoAplicarRef.current?.scrollIntoView?.({ block: "nearest" });
+  }, [modal, mensaje, intentoSinMarcar, conflictoAplicar]);
 
   useEffect(() => {
-    const nivel = cursoActivo?.nivel;
-    const grado = cursoActivo?.grado || cursoActivo?.nombre?.split(" ").slice(0, 2).join(" ");
-    const area = cursoActivo?.area || cursoActivo?.asignatura;
-    if (!nivel || !grado || !area) { setCompetenciasCurso([]); return; }
-    obtenerCompetencias(nivel, grado, area).then((comps) => {
-      setCompetenciasCurso(comps?.length ? comps : []);
-    });
+    if (!cursoActivo) { setMallaCurso({ estado: "sin_malla", competencias: [] }); return undefined; }
+    let vivo = true;
+    setMallaCurso({ estado: "cargando", competencias: [] });
+    obtenerCompetenciasMallaCurso(cursoActivo)
+      .then(({ competencias }) => {
+        if (vivo) setMallaCurso({ estado: competencias?.length ? "ok" : "sin_malla", competencias: competencias || [] });
+      })
+      .catch(() => { if (vivo) setMallaCurso({ estado: "error", competencias: [] }); });
+    return () => { vivo = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- se recarga al cambiar el curso o sus datos de malla
   }, [
     cursoActivo?.id,
     cursoActivo?.nivel,
@@ -716,7 +773,6 @@ function InstrumentosPage({
       curriculoId: curriculo?.id || "",
       evaluacionId: instrumento.evaluacionId,
       valorMaximo: instrumento.valorMaximo || VALOR_INSTRUMENTO[instrumento.tipo] || 100,
-      competenciaIndex: instrumento.competenciaIndex ?? 0,
       estructura: instrumento.estructura || crearEstructuraPorTipo(instrumento.tipo),
     });
     setModal("editar");
@@ -778,7 +834,7 @@ function InstrumentosPage({
     crearConIAInterno(tipo, tema);
   };
 
-  const guardarInstrumento = () => {
+  const guardarInstrumento = async ({ decisionMaximo } = {}) => {
     if (!draft.nombre?.trim()) {
       setMensaje({ tipo: "error", texto: "El instrumento debe tener un nombre antes de guardar." });
       setTimeout(() => setMensaje(null), 3000);
@@ -791,8 +847,33 @@ function InstrumentosPage({
     const estructuraBase = draft.estructura || crearEstructuraPorTipo(tipo);
     const estructura = TIPOS_CRITERIOS.includes(tipo) ? criteriosConPuntajeNumerico(estructuraBase) : estructuraBase;
     const maximoCriterios = TIPOS_CRITERIOS.includes(tipo) ? maximoDeCriterios(estructura) : null;
-    const estructuraFinal = maximoCriterios !== null && estructura?.totalPuntos !== undefined
-      ? { ...estructura, totalPuntos: maximoCriterios }
+    // 2.ª entrega: al editar un instrumento que ya tiene notas, si su máximo
+    // cambia se pregunta (cambia cuánto pesa en la nota de todo el curso).
+    // También se conservan sus aplicaciones y usos (antes la edición los vaciaba).
+    const original = draft.id ? instrumentos.find((item) => item.id === draft.id) : null;
+    let conflicto = null;
+    if (original && maximoCriterios !== null && Number(original.valorMaximo) !== maximoCriterios) {
+      let resultadosPrevios = [];
+      let lecturaFallida = false;
+      try {
+        resultadosPrevios = await obtenerResultadosPorInstrumento(String(original.id));
+      } catch (error) {
+        console.error("[Instrumentos] No se pudieron leer las notas del instrumento:", error);
+        lecturaFallida = true;
+      }
+      conflicto = conflictoMaximo({
+        maximoGuardado: original.valorMaximo,
+        maximoCriterios,
+        hayNotas: lecturaFallida || tieneNotasEvaluadas({ aplicaciones: original.aplicaciones, resultados: resultadosPrevios }),
+      });
+    }
+    const maximoElegido = maximoSegunDecision({ maximoCriterios, conflicto, decision: decisionMaximo });
+    if (conflicto && maximoElegido === null) {
+      setConfirmMaximoEdicion(conflicto);
+      return;
+    }
+    const estructuraFinal = maximoElegido !== null && maximoElegido !== undefined && estructura?.totalPuntos !== undefined
+      ? { ...estructura, totalPuntos: maximoElegido }
       : estructura;
     const planificacionId = curriculoActivo?.planificacionId || curriculoActivo?.id || "";
     const evaluacionId = draft.evaluacionId || `eval-${planificacionId || curriculoActivo?.cursoId || curriculoActivo?.curso || "general"}-${curriculoActivo?.periodo || "periodo-1"}`;
@@ -820,11 +901,14 @@ function InstrumentosPage({
       actividad: curriculoActivo?.actividad || "Actividad no especificada",
       productoEsperado: curriculoActivo?.productoEsperado || "",
       evidenciasEsperadas: curriculoActivo?.evidenciasEsperadas || [],
-      valorMaximo: maximoCriterios ?? (draft.valorMaximo || VALOR_INSTRUMENTO[tipo] || 100),
-      competenciaIndex: draft.competenciaIndex ?? 0,
+      valorMaximo: maximoElegido ?? (draft.valorMaximo || VALOR_INSTRUMENTO[tipo] || 100),
+      // 2.ª entrega: derivado de los indicadores; null si son de varias competencias
+      competenciaIndex: mallaCurso.estado === "ok"
+        ? indiceCompetenciaUnica(competenciasDeIndicadores(mallaCurso.competencias, curriculoActivo?.indicadorIds || []))
+        : null,
       fechaCreacion: draft.fechaCreacion || new Date().toISOString(),
       estado: draft.estado || "Borrador",
-      usos: draft.usos || 0,
+      usos: draft.usos ?? original?.usos ?? 0,
       curriculoId: curriculoActivo?.id || draft.curriculoId || "",
       vinculacion: {
         area: curriculoActivo?.area || "",
@@ -853,7 +937,7 @@ function InstrumentosPage({
         fecha: null,
         periodo: curriculoActivo?.periodo || "",
       },
-      aplicaciones: draft.aplicaciones || [],
+      aplicaciones: draft.aplicaciones || original?.aplicaciones || [],
     };
 
     setInstrumentos((prev) => {
@@ -911,6 +995,7 @@ function InstrumentosPage({
     setEvaluacionAplicar(crearValorInicial(leerTipo(instrumento)));
     setMensaje(null);
     setIntentoSinMarcar(false);
+    setConflictoAplicar(null);
     setModal("aplicar");
   };
 
@@ -989,12 +1074,38 @@ function InstrumentosPage({
         return;
       }
     }
-    // El máximo de una rúbrica con puntos por criterio es la suma de esos puntos
-    // (también corrige las rúbricas ya guardadas con el total de la plantilla).
+    // El máximo de una rúbrica con puntos por criterio es la suma de esos puntos.
+    // 2.ª entrega: si ya tiene notas y el máximo guardado es otro, cambiarlo
+    // repondera a todo el curso: se pregunta (nunca en silencio).
     const maximoCriterios = TIPOS_CRITERIOS.includes(leerTipo(instrumentoAplicar))
       ? maximoDeCriterios(instrumentoAplicar.estructura)
       : null;
-    const valorMaximo = maximoCriterios ?? (Number(instrumentoAplicar.valorMaximo) || VALOR_INSTRUMENTO[instrumentoAplicar.tipo] || 100);
+    const maximoGuardado = Number(instrumentoAplicar.valorMaximo) || VALOR_INSTRUMENTO[instrumentoAplicar.tipo] || 100;
+    let conflicto = null;
+    if (maximoCriterios !== null && maximoGuardado !== maximoCriterios) {
+      let resultadosPrevios = [];
+      let lecturaFallida = false;
+      try {
+        resultadosPrevios = await obtenerResultadosPorInstrumento(String(instrumentoAplicar.id || instrumentoAplicar.instrumentoId || ""));
+      } catch (error) {
+        console.error("[Instrumentos] No se pudieron leer las notas del instrumento:", error);
+        lecturaFallida = true; // sin saberlo, se pregunta
+      }
+      conflicto = conflictoMaximo({
+        maximoGuardado,
+        maximoCriterios,
+        hayNotas: lecturaFallida || tieneNotasEvaluadas({ aplicaciones: instrumentoAplicar.aplicaciones, resultados: resultadosPrevios }),
+      });
+    }
+    // «No entregó» no tiene nota que pesar: conserva el máximo guardado sin preguntar
+    const decisionMaximo = noEntrego && conflicto ? "dejar" : decisionesMaximoRef.current.get(String(instrumentoAplicar.id));
+    const maximoElegido = maximoSegunDecision({ maximoCriterios, conflicto, decision: decisionMaximo });
+    if (conflicto && maximoElegido === null) {
+      setConflictoAplicar(conflicto);
+      return;
+    }
+    setConflictoAplicar(null);
+    const valorMaximo = maximoElegido ?? maximoGuardado;
     const ponderado = maximoCriterios !== null
       ? resultadoCriteriosPonderados(instrumentoAplicar.estructura, evaluacionAplicar)
       : null;
@@ -1002,7 +1113,7 @@ function InstrumentosPage({
     const calificacion = noEntrego
       ? null
       : ponderado
-        ? ponderado.obtenido
+        ? puntosSobreMaximo(ponderado, valorMaximo)
         : Number(((porcentaje / 100) * valorMaximo).toFixed(2));
     const registro = {
       estudianteId: estudianteSeleccionado.id,
@@ -1069,7 +1180,13 @@ function InstrumentosPage({
         // El puente legacy solo sabe escribir notas; un "No entregó" no tiene nota
         if (noEntrego) throw error;
         console.warn("[Instrumentos] Hilo pedagógico no disponible, usando puente legacy:", error);
-        await enviarNotaAlRegistro({
+        // 2.ª entrega: la celda de la C.F. solo se escribe si TODOS los
+        // indicadores son de una competencia de la malla (nunca C1 por defecto)
+        const destinoLegacy = mallaCurso.estado === "ok"
+          ? competenciasDeIndicadores(mallaCurso.competencias, instrumentoHilo.indicadorIds)
+          : null;
+        const indiceLegacy = indiceCompetenciaUnica(destinoLegacy);
+        if (indiceLegacy !== null) await enviarNotaAlRegistro({
           cursoId:     instrumentoActualizado.cursoId || instrumentoActualizado.vinculacion?.cursoId || "",
           area:        instrumentoActualizado.area    || instrumentoActualizado.vinculacion?.area    || "",
           estId:       registro.estudianteId,
@@ -1079,7 +1196,7 @@ function InstrumentosPage({
           nota:        registro.calificacionObtenida,
         });
         const puente = await sincronizarEvaluacionPedagogica({
-          instrumento: instrumentoActualizado,
+          instrumento: { ...instrumentoActualizado, competenciaIndex: indiceLegacy },
           aplicacion: registro,
           cursoId: instrumentoActualizado.cursoId || obtenerCursoRelacionado(instrumentoActualizado)?.id,
         });
@@ -1087,9 +1204,19 @@ function InstrumentosPage({
         const avisos = puente?.fallosNube?.length
           ? [{ estudianteId: registro.estudianteId, nombre: registro.estudiante, fallosNube: puente.fallosNube }]
           : [];
-        return { exitosos: [{ modo: "legacy" }], errores: [], avisos };
+        const registroOmitido = indiceLegacy === null || puente?.celdaOmitida
+          ? (destinoLegacy ? motivoSinCeldaLegacy(destinoLegacy) : "No se registró en el Registro: no se pudo leer la malla del curso.")
+          : "";
+        return { exitosos: [{ modo: "legacy" }], errores: [], avisos, registroOmitido };
       });
       const avisosHilo = resultadoHilo?.avisos || [];
+      if (resultadoHilo?.registroOmitido) {
+        // Visible y sin borrarse solo: la nota no llegó a la C.F.
+        const extra = avisosHilo.length ? ` ${mensajeAvisosExpediente(avisosHilo)}` : "";
+        setMensaje({ tipo: "error", texto: `${resultadoHilo.registroOmitido}${extra}` });
+        setModal(null);
+        return;
+      }
       if (resultadoHilo?.errores?.length) {
         // El modal se queda abierto con el error a la vista, para reintentar
         setMensaje({ tipo: "error", texto: resultadoHilo.errores[0].mensaje });
@@ -1575,22 +1702,10 @@ function InstrumentosPage({
                   </select>
                 </label>
 
-                <label>
-                  Competencia del Registro que evalúa
-                  <select
-                    value={draft.competenciaIndex ?? 0}
-                    onChange={(e) => setDraft((prev) => ({ ...prev, competenciaIndex: Number(e.target.value) }))}
-                  >
-                    {competenciasCurso.length > 0
-                      ? competenciasCurso.map((c, i) => (
-                          <option key={i} value={i}>{`C${i + 1} — ${c.descripcion || c.id || `Competencia ${i + 1}`}`}</option>
-                        ))
-                      : [0, 1, 2, 3].map((i) => (
-                          <option key={i} value={i}>{`Competencia ${i + 1}`}</option>
-                        ))
-                    }
-                  </select>
-                </label>
+                <div className="competencia-registro-lectura">
+                  <span>Competencia del Registro</span>
+                  <TextoCompetenciaRegistro malla={mallaCurso} indicadorIds={curriculoActivo?.indicadorIds || []} curso={cursoActivo} />
+                </div>
 
                 <label>
                   Vinculación curricular
@@ -1729,7 +1844,7 @@ function InstrumentosPage({
 
                 <div className="builder-actions">
                   <button className="ghost-btn" onClick={agregarFila}>➕ Agregar</button>
-                  <button className="primary-btn" onClick={guardarInstrumento}>Guardar instrumento</button>
+                  <button className="primary-btn" onClick={() => guardarInstrumento()}>Guardar instrumento</button>
                 </div>
               </div>
             </div>
@@ -1871,6 +1986,21 @@ function InstrumentosPage({
                   );
                 })()}
 
+                {conflictoAplicar && (
+                  <div className="instrumentos-alert error conflicto-maximo" role="alert">
+                    <p>{textoConflictoMaximo(conflictoAplicar)}</p>
+                    <div className="conflicto-maximo-botones">
+                      <button type="button" className="ghost-btn" onClick={() => {
+                        decisionesMaximoRef.current.set(String(instrumentoAplicar.id), "corregir");
+                        guardarAplicacion();
+                      }}>Corregir máximo</button>
+                      <button type="button" className="ghost-btn" onClick={() => {
+                        decisionesMaximoRef.current.set(String(instrumentoAplicar.id), "dejar");
+                        guardarAplicacion();
+                      }}>{`Dejar en ${conflictoAplicar.guardado}`}</button>
+                    </div>
+                  </div>
+                )}
                 {mensaje && (
                   <div className={`instrumentos-alert ${mensaje.tipo}`} role={mensaje.tipo === "error" ? "alert" : "status"}>
                     {mensaje.texto}
@@ -1970,6 +2100,16 @@ function InstrumentosPage({
           mensaje={confirmEliminar.mensaje}
           onConfirmar={() => { ejecutarEliminarInstrumento(confirmEliminar.id); setConfirmEliminar(null); }}
           onCancelar={() => setConfirmEliminar(null)}
+        />
+      )}
+
+      {confirmMaximoEdicion && (
+        <ModalConfirmacion
+          mensaje={textoConflictoMaximo(confirmMaximoEdicion)}
+          textoConfirmar="Corregir máximo"
+          textoCancelar={`Dejar en ${confirmMaximoEdicion.guardado}`}
+          onConfirmar={() => { setConfirmMaximoEdicion(null); guardarInstrumento({ decisionMaximo: "corregir" }); }}
+          onCancelar={() => { setConfirmMaximoEdicion(null); guardarInstrumento({ decisionMaximo: "dejar" }); }}
         />
       )}
 

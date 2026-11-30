@@ -158,3 +158,119 @@ export const textoGuardadoAplicacion = ({ noEntrego = false, aspectoRegistroIds 
     ? "Guardado como «No entregó»: no cuenta en la nota hasta que decidas."
     : "Evaluación guardada, evidencia creada y Registro actualizado.";
 };
+
+// ─── 2.ª entrega: a qué competencia del Registro va la nota ─────────────────
+
+const idIndicador = (ind) => (typeof ind === "string" ? "" : String(ind?.id ?? ""));
+
+/**
+ * Competencias de la malla (obtenerCompetenciasMallaCurso, la misma del
+ * Registro) a las que pertenecen los indicadores del instrumento.
+ * Devuelve { competencias: [{ indice, id, descripcion, indicadores[] }],
+ *            sinCompetencia: [ids fuera de la malla], sinIndicadores }.
+ */
+export const competenciasDeIndicadores = (competencias = [], indicadorIds = []) => {
+  const ids = [...new Set((indicadorIds || []).map((id) => String(id ?? "")).filter(Boolean))];
+  const porIndice = new Map();
+  const sinCompetencia = [];
+  for (const id of ids) {
+    const indice = (competencias || []).findIndex((comp) => (comp?.indicadoresLogro || []).some((ind) => idIndicador(ind) === id));
+    if (indice < 0) { sinCompetencia.push(id); continue; }
+    if (!porIndice.has(indice)) {
+      const comp = competencias[indice];
+      porIndice.set(indice, { indice, id: comp?.id || "", descripcion: comp?.descripcion || comp?.nombre || "", indicadores: [] });
+    }
+    porIndice.get(indice).indicadores.push(id);
+  }
+  return {
+    competencias: [...porIndice.values()].sort((a, b) => a.indice - b.indice),
+    sinCompetencia,
+    sinIndicadores: ids.length === 0,
+  };
+};
+
+/**
+ * Índice de la competencia solo si TODOS los indicadores son de una misma
+ * competencia de la malla. Si no (varias, ninguno o alguno fuera de la malla):
+ * null. Nunca C1 por defecto.
+ */
+export const indiceCompetenciaUnica = (destino) => (
+  destino && !destino.sinIndicadores && !destino.sinCompetencia.length && destino.competencias.length === 1
+    ? destino.competencias[0].indice
+    : null
+);
+
+/** Aviso cuando el camino legacy no escribe la celda de la C.F. */
+export const motivoSinCeldaLegacy = (destino) => {
+  if (!destino || destino.sinIndicadores) return "No se registró en el Registro: el instrumento no tiene indicadores.";
+  if (destino.competencias.length > 1) return "No se registró en el Registro: el instrumento evalúa varias competencias.";
+  return "No se registró en el Registro: sus indicadores no están en la malla del curso.";
+};
+
+// ─── 2.ª entrega: máximo guardado vs suma de criterios ──────────────────────
+// Sin ponderación explícita, el peso de un instrumento sale de su valorMaximo:
+// cambiarlo repondera la nota de TODO el curso. Con notas ya puestas, nunca se
+// cambia en silencio. El % de cada estudiante no cambia (cada resultado guarda
+// su puntajeMaximo); solo cambia cuánto pesa el instrumento.
+
+/** ¿El instrumento ya tiene notas puestas (aplicaciones o resultados evaluados)? */
+export const tieneNotasEvaluadas = ({ aplicaciones = [], resultados = [] } = {}) => (
+  (aplicaciones || []).some((a) => aplicacionEvaluadaPrevia([a], a?.estudianteId) !== null)
+  || (resultados || []).some((r) => resultadoEvaluadoPrevio(r) !== null)
+);
+
+/**
+ * Conflicto entre el máximo guardado y la suma de los criterios, solo si ya hay
+ * notas. Devuelve { guardado, criterios } o null (sin conflicto: se usa la suma).
+ */
+export const conflictoMaximo = ({ maximoGuardado, maximoCriterios, hayNotas }) => {
+  if (maximoCriterios === null || maximoCriterios === undefined || !hayNotas) return null;
+  const guardado = Number(maximoGuardado);
+  if (!Number.isFinite(guardado) || guardado <= 0 || guardado === Number(maximoCriterios)) return null;
+  return { guardado, criterios: Number(maximoCriterios) };
+};
+
+export const textoConflictoMaximo = ({ guardado, criterios }) =>
+  `Esta rúbrica está guardada sobre ${guardado}, pero sus criterios suman ${criterios}. Corregirlo cambia cuánto pesa en la nota de todo el curso.`;
+
+/**
+ * Máximo con el que se aplica/guarda. decision: "corregir" | "dejar" | undefined.
+ * null = hay conflicto sin decidir (hay que preguntar).
+ */
+export const maximoSegunDecision = ({ maximoCriterios, conflicto, decision }) => {
+  if (!conflicto) return maximoCriterios;
+  if (decision === "corregir") return conflicto.criterios;
+  if (decision === "dejar") return conflicto.guardado;
+  return null;
+};
+
+/** Puntos de una rúbrica ponderada llevados al máximo elegido (2 decimales). */
+export const puntosSobreMaximo = (ponderado, maximo) => {
+  if (!ponderado || !ponderado.maximo || !Number(maximo)) return null;
+  if (Number(maximo) === ponderado.maximo) return ponderado.obtenido;
+  return dosDecimales((ponderado.obtenido / ponderado.maximo) * Number(maximo));
+};
+
+/**
+ * Integración con b8745b2/497e1cc: el Registro muestra columnas
+ * (columnasDelRegistro: los 4 bloques oficiales en Secundaria, o una por
+ * competencia si no se pueden agrupar). La etiqueta del instrumento muestra esas
+ * mismas columnas. Lo guardado sigue por competencia (el índice legacy no cambia).
+ * @param columnas  columnasDelRegistro(...).columnas ({ id, codigos, indices })
+ * @param destino   competenciasDeIndicadores(...)
+ * @returns [{ id, nombres: string[], indicadores: string[] }] en el orden del Registro
+ */
+export const columnasDeIndicadores = (columnas = [], destino) => {
+  if (!destino) return [];
+  return (columnas || [])
+    .map((columna) => {
+      const suyas = destino.competencias.filter((c) => (columna.indices || []).includes(c.indice));
+      if (!suyas.length) return null;
+      return {
+        id: columna.id,
+        nombres: (columna.codigos || []).map((c) => c.nombre).filter(Boolean),
+        indicadores: suyas.flatMap((c) => c.indicadores),
+      };
+    })
+    .filter(Boolean);
+};

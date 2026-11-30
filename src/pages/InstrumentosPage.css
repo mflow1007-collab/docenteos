@@ -1280,3 +1280,35 @@
 .aplicar-total.falta {
   color: #b91c1c;
 }
+
+/* 2.ª entrega: competencia del Registro, solo lectura (según los indicadores) */
+.competencia-registro-lectura {
+  display: grid;
+  gap: 4px;
+  font-size: 14px;
+}
+
+.competencia-registro-lectura > span {
+  font-weight: 700;
+}
+
+.competencia-registro-lectura p {
+  margin: 0;
+}
+
+.competencia-registro-lectura .competencia-aviso {
+  color: #b45309;
+  font-weight: 600;
+}
+
+/* 2.ª entrega: máximo guardado ≠ suma de criterios (con notas ya puestas) */
+.conflicto-maximo p {
+  margin: 0 0 8px;
+}
+
+.conflicto-maximo-botones {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  justify-content: flex-end;
+}
