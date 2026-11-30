@@ -49,7 +49,7 @@ registerHooks({
 
 const hilo = await import("../src/services/hiloPedagogico.js");
 const { aplicarAjusteManual } = await import("../src/utils/notaRegistro.js");
-const { calcularResumenEstudiante, celdasDesdeIndicadores } = await import("../src/utils/resumenCalificaciones.js");
+const { calcularResumenEstudiante, celdasDesdeIndicadores, extraordinariaAplica } = await import("../src/utils/resumenCalificaciones.js");
 const { consolidarEvaluacionInstrumentos, sincronizarEvaluacionPedagogica } = await import("../src/services/nucleoPedagogicoService.js");
 const {
   competenciasDeIndicadores, indiceCompetenciaUnica, motivoSinCeldaLegacy,
@@ -146,12 +146,21 @@ await check("C.F. ≥ 70 sigue «Aprobado»; sin notas sigue «—»", () => {
   assert.equal(calcularResumenEstudiante(notasCF("")).situacion, "—");
 });
 
-await check("la tabla: con la completiva pendiente, la columna de la extraordinaria va entera en «—»", async () => {
+await check("extraordinaria: «—» si aprobó (C.F. o completiva) o si la completiva está pendiente", () => {
+  const r = (cf, extra) => calcularResumenEstudiante(notasCF(cf, extra));
+  assert.equal(extraordinariaAplica(r(80)), false, "aprobó directo");
+  assert.equal(extraordinariaAplica(r(67)), false, "completiva pendiente");
+  assert.equal(extraordinariaAplica(r(67, { ceCompletiva: "80" })), false, "aprobó en completiva");
+  assert.equal(extraordinariaAplica(r(67, { ceCompletiva: "40" })), true, "completiva reprobada: va a extraordinaria");
+  assert.equal(extraordinariaAplica(r(67, { ceCompletiva: "40", ceExtraordinaria: "90" })), true);
+});
+await check("la tabla usa extraordinariaAplica para las columnas de la extraordinaria", async () => {
   const { readFileSync } = await import("node:fs");
   const src = readFileSync(new URL("../src/pages/RegistroCalificacionesPage.jsx", import.meta.url), "utf8");
-  assert.ok(src.includes("const extraAplica = cexf !== null && cexf !== undefined;"));
+  assert.ok(src.includes("const extraAplica = extraordinariaAplica({ cf, ccf, cexf });"));
   assert.ok(src.includes("const p30cf    = extraAplica && cf > 0"));
   assert.ok(src.includes("const p70ceex  = extraAplica && ceExtra > 0"));
+  assert.ok(src.includes('{extraAplica && cexf > 0 ? cexf : "—"}'), "la C.Ex.F. también va en «—»");
 });
 
 console.log("\n4. Competencia del Registro según los indicadores");

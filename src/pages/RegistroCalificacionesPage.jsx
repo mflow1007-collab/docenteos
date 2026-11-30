@@ -29,7 +29,7 @@ import { esRegistroAnecdotico } from "../utils/registroAnecdotico.js";
 import { escHtml } from "../utils/html.js";
 import { revisarListaEstudiantes } from "../utils/listaEstudiantes.js";
 import AvisoListaEstudiantes from "../components/AvisoListaEstudiantes.jsx";
-import { calcularResumenEstudiante, celdasDesdeIndicadores, normalizarNotasCompetencias } from "../utils/resumenCalificaciones.js";
+import { calcularResumenEstudiante, celdasDesdeIndicadores, extraordinariaAplica, normalizarNotasCompetencias } from "../utils/resumenCalificaciones.js";
 import { columnasDelRegistro } from "../utils/bloquesCompetencia.js";
 import { aceptarCalculo, editarCelda, notasCalculadas, vistaEnColumnas } from "../utils/registroVista.js";
 import { depurarDatosLegado, idEstudiante, idsAmbiguosEstudiante, idsLegadoEstudiante } from "../utils/idEstudiante.js";
@@ -2436,9 +2436,9 @@ function RegistroPage({
             const ceDisplay = cf >= 70 ? 0  : ccf >= 70 ? ceComp : cexf >= 70 ? ceExtra : 0;
             const p50cf    = cf > 0     ? Math.round(cf * 0.5)      : 0;
             const p50cec   = ceComp > 0 ? Math.round(ceComp * 0.5)  : 0;
-            // 2.ª entrega: con la completiva pendiente (cexf null) la extraordinaria
-            // no aplica: toda su columna va en «—», como la C.C.F.
-            const extraAplica = cexf !== null && cexf !== undefined;
+            // La extraordinaria no aplica si aprobó (C.F. o completiva ≥ 70) ni con
+            // la completiva pendiente: toda su columna va en «—», como la C.C.F.
+            const extraAplica = extraordinariaAplica({ cf, ccf, cexf });
             const p30cf    = extraAplica && cf > 0      ? Math.round(cf * 0.3)      : 0;
             const p70ceex  = extraAplica && ceExtra > 0 ? Math.round(ceExtra * 0.7) : 0;
             const estadoKey = situacion.toLowerCase().replace(/\s/g, "-");
@@ -2516,7 +2516,7 @@ function RegistroPage({
                 </td>
                 <td className="rg-td rg-td-extra">{p70ceex > 0 ? p70ceex : "—"}</td>
                 <td className="rg-td rg-td-extra rg-td-cf-cell">
-                  <strong className={cexf >= 70 ? "nota-ok" : cexf > 0 ? "nota-riesgo" : ""}>{cexf > 0 ? cexf : "—"}</strong>
+                  <strong className={extraAplica && cexf >= 70 ? "nota-ok" : extraAplica && cexf > 0 ? "nota-riesgo" : ""}>{extraAplica && cexf > 0 ? cexf : "—"}</strong>
                 </td>
 
                 <td className="rg-td rg-td-especial">{cfDisplay > 0 ? cfDisplay : "—"}</td>

@@ -192,3 +192,15 @@ export function notasConCalculoAceptado(notas) {
     })),
   };
 }
+
+/**
+ * ¿La extraordinaria aplica a este estudiante? No si aprobó (C.F. ≥ 70 o
+ * completiva ≥ 70) ni si la completiva está pendiente (cexf null): entonces su
+ * columna va entera en «—». PURO.
+ */
+export const extraordinariaAplica = ({ cf, ccf, cexf } = {}) => {
+  if (cexf === null || cexf === undefined) return false;
+  if (Number(cf) >= 70) return false;
+  if (ccf !== null && ccf !== undefined && Number(ccf) >= 70) return false;
+  return true;
+};
