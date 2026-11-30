@@ -29,7 +29,7 @@ import { esRegistroAnecdotico } from "../utils/registroAnecdotico.js";
 import { escHtml } from "../utils/html.js";
 import { revisarListaEstudiantes } from "../utils/listaEstudiantes.js";
 import AvisoListaEstudiantes from "../components/AvisoListaEstudiantes.jsx";
-import { calcularResumenEstudiante, celdasDesdeIndicadores, extraordinariaAplica, normalizarNotasCompetencias } from "../utils/resumenCalificaciones.js";
+import { calcularResumenEstudiante, celdasDesdeIndicadores, completivaAplica, extraordinariaAplica, normalizarNotasCompetencias } from "../utils/resumenCalificaciones.js";
 import { columnasDelRegistro } from "../utils/bloquesCompetencia.js";
 import { aceptarCalculo, editarCelda, notasCalculadas, vistaEnColumnas } from "../utils/registroVista.js";
 import { depurarDatosLegado, idEstudiante, idsAmbiguosEstudiante, idsLegadoEstudiante } from "../utils/idEstudiante.js";
@@ -2434,8 +2434,11 @@ function RegistroPage({
             const ceExtra  = Number(notas.ceExtraordinaria) || 0;
             const cfDisplay = cf >= 70 ? cf : ccf >= 70 ? ccf : cexf >= 70 ? cexf : cf || 0;
             const ceDisplay = cf >= 70 ? 0  : ccf >= 70 ? ceComp : cexf >= 70 ? ceExtra : 0;
-            const p50cf    = cf > 0     ? Math.round(cf * 0.5)      : 0;
-            const p50cec   = ceComp > 0 ? Math.round(ceComp * 0.5)  : 0;
+            // La completiva no aplica si aprobó directo (C.F. ≥ 70): su columna va
+            // entera en «—», como la extraordinaria
+            const compAplica = completivaAplica({ cf });
+            const p50cf    = compAplica && cf > 0     ? Math.round(cf * 0.5)      : 0;
+            const p50cec   = compAplica && ceComp > 0 ? Math.round(ceComp * 0.5)  : 0;
             // La extraordinaria no aplica si aprobó (C.F. o completiva ≥ 70) ni con
             // la completiva pendiente: toda su columna va en «—», como la C.C.F.
             const extraAplica = extraordinariaAplica({ cf, ccf, cexf });
@@ -2503,7 +2506,7 @@ function RegistroPage({
                 </td>
                 <td className="rg-td rg-td-completiva">{p50cec > 0 ? p50cec : "—"}</td>
                 <td className="rg-td rg-td-completiva rg-td-cf-cell">
-                  <strong className={ccf >= 70 ? "nota-ok" : ccf > 0 ? "nota-riesgo" : ""}>{ccf > 0 ? ccf : "—"}</strong>
+                  <strong className={compAplica && ccf >= 70 ? "nota-ok" : compAplica && ccf > 0 ? "nota-riesgo" : ""}>{compAplica && ccf > 0 ? ccf : "—"}</strong>
                 </td>
 
                 <td className="rg-td rg-td-extra">{p30cf > 0 ? p30cf : "—"}</td>

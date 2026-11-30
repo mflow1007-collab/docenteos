@@ -49,7 +49,7 @@ registerHooks({
 
 const hilo = await import("../src/services/hiloPedagogico.js");
 const { aplicarAjusteManual } = await import("../src/utils/notaRegistro.js");
-const { calcularResumenEstudiante, celdasDesdeIndicadores, extraordinariaAplica } = await import("../src/utils/resumenCalificaciones.js");
+const { calcularResumenEstudiante, celdasDesdeIndicadores, completivaAplica, extraordinariaAplica } = await import("../src/utils/resumenCalificaciones.js");
 const { consolidarEvaluacionInstrumentos, sincronizarEvaluacionPedagogica } = await import("../src/services/nucleoPedagogicoService.js");
 const {
   competenciasDeIndicadores, indiceCompetenciaUnica, motivoSinCeldaLegacy,
@@ -153,6 +153,22 @@ await check("extraordinaria: «—» si aprobó (C.F. o completiva) o si la comp
   assert.equal(extraordinariaAplica(r(67, { ceCompletiva: "80" })), false, "aprobó en completiva");
   assert.equal(extraordinariaAplica(r(67, { ceCompletiva: "40" })), true, "completiva reprobada: va a extraordinaria");
   assert.equal(extraordinariaAplica(r(67, { ceCompletiva: "40", ceExtraordinaria: "90" })), true);
+});
+await check("completiva: «—» si aprobó directo (C.F. ≥ 70) o sin C.F.; aplica con C.F. < 70", () => {
+  const r = (cf, extra) => calcularResumenEstudiante(notasCF(cf, extra));
+  assert.equal(completivaAplica(r(80)), false, "aprobó directo");
+  assert.equal(completivaAplica(r(70)), false, "70 justo también aprueba");
+  assert.equal(completivaAplica(r("")), false, "sin C.F.");
+  assert.equal(completivaAplica(r(67)), true, "pendiente: su casilla sigue");
+  assert.equal(completivaAplica(r(67, { ceCompletiva: "80" })), true, "aprobó en completiva: se ve su C.C.F.");
+});
+await check("la tabla usa completivaAplica en las columnas de la completiva", async () => {
+  const { readFileSync } = await import("node:fs");
+  const src = readFileSync(new URL("../src/pages/RegistroCalificacionesPage.jsx", import.meta.url), "utf8");
+  assert.ok(src.includes("const compAplica = completivaAplica({ cf });"));
+  assert.ok(src.includes("const p50cf    = compAplica && cf > 0"));
+  assert.ok(src.includes("const p50cec   = compAplica && ceComp > 0"));
+  assert.ok(src.includes('{compAplica && ccf > 0 ? ccf : "—"}'));
 });
 await check("la tabla usa extraordinariaAplica para las columnas de la extraordinaria", async () => {
   const { readFileSync } = await import("node:fs");

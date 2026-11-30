@@ -204,3 +204,9 @@ export const extraordinariaAplica = ({ cf, ccf, cexf } = {}) => {
   if (ccf !== null && ccf !== undefined && Number(ccf) >= 70) return false;
   return true;
 };
+
+/**
+ * ¿La completiva aplica? No si aprobó directo (C.F. ≥ 70) ni sin C.F.: entonces
+ * su columna va entera en «—», como la extraordinaria. PURO.
+ */
+export const completivaAplica = ({ cf } = {}) => Number(cf) > 0 && Number(cf) < 70;
