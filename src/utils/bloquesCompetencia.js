@@ -113,7 +113,7 @@ const media = (lista) => Math.round(lista.reduce((a, b) => a + b, 0) / lista.len
  * promedio, y `separadas` conserva lo que había. Con alguna puesta a mano, la unión
  * cuenta como puesta a mano (regla 12: el cálculo no la pisa).
  */
-const unirCeldas = (celdas) => {
+export const unirCeldas = (celdas) => {
   const llenas = celdas.filter(({ celda }) => conNota(celda));
   if (!llenas.length) return { p: "", rp: "" };
   if (llenas.length === 1) return llenas[0].celda;

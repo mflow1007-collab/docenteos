@@ -261,7 +261,8 @@ function Cursos({ cursos, onGuardarHorarios, onVerCurso, onCrearCurso, onActuali
               </div>
               <div className={`curso-promedio-hero ${colorPromedio(curso.promedio)}`}>
                 <span>Promedio</span>
-                <strong className={colorPromedio(curso.promedio)}>{Number.isFinite(curso.promedio) ? `${curso.promedio}%` : "—"}</strong>
+                <strong className={colorPromedio(curso.promedio)} title={curso.errorCF ? `C.F. sin comprobar: ${curso.errorCF}` : "C.F. con el mismo cálculo que Mi Registro"}>{Number.isFinite(curso.promedio) ? `${curso.promedio}%` : "—"}</strong>
+                {curso.errorCF && <small style={{ color: "#b91c1c", fontWeight: 700 }}>C.F. sin comprobar</small>}
               </div>
               <div><span>Pendientes</span><strong className="pendientes">{curso.pendientes}</strong></div>
               <div className={`curso-proxima-clase-hero ${clasePorCurso[curso.id]?.cuando === "Hoy" ? "hoy" : clasePorCurso[curso.id]?.cuando === "Mañana" ? "manana" : ""}`}>

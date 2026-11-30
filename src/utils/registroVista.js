@@ -1,0 +1,109 @@
+/**
+ * Mi Registro › Calificaciones: lo GUARDADO va siempre por competencia de la malla;
+ * los bloques del registro oficial (1 | 2+3 | 4+7 | 5+6) son solo presentación.
+ * Abrir y calcular no cambia lo guardado: la C.F. desde los indicadores se calcula
+ * en memoria y se guarda solo con un cambio real del docente. PURO.
+ *
+ * Verificación: scripts/test-registro-abrir.mjs
+ */
+import { unirCeldas } from "./bloquesCompetencia.js";
+import { aplicarCeldasIndicadores, normalizarNotasCompetencias, notasConCalculoAceptado } from "./resumenCalificaciones.js";
+
+const cantidadDe = (registro) => Math.max(1, (registro?.columnas || []).reduce((n, c) => n + (c.indices?.length || 1), 0));
+
+/**
+ * Notas de un estudiante por competencia. Las que un registro anterior guardó ya
+ * unidas en bloques (`enBloques`) se separan en memoria: con `separadas`, cada
+ * competencia recupera lo suyo; sin ellas, la nota del bloque va a todas sus
+ * competencias (misma regla que escribir en la celda del bloque).
+ */
+export const notasPorCompetencia = (notas, registro) => {
+  if (!notas) return notas;
+  if (!notas.enBloques || !registro?.agrupadas) return notas;
+  const competencias = Array.from({ length: cantidadDe(registro) }, () => ({ periodos: Array.from({ length: 4 }, () => ({ p: "", rp: "" })) }));
+  registro.columnas.forEach((columna, bi) => {
+    const bloque = notas.competencias?.[bi] || {};
+    (bloque.periodos || []).forEach((celda, pi) => {
+      if (!celda) return;
+      const { separadas, ...resto } = celda;
+      if (Array.isArray(separadas) && separadas.length) {
+        for (const s of separadas) {
+          const ci = Number(s.competencia) - 1;
+          if (!competencias[ci]) continue;
+          competencias[ci].periodos[pi] = { p: s.p ?? "", rp: s.rp ?? "", ...(s.ajusteManual ? { ajusteManual: true } : {}) };
+        }
+      } else {
+        for (const ci of columna.indices) competencias[ci].periodos[pi] = { ...resto };
+      }
+    });
+  });
+  const sinMarca = { ...notas, competencias };
+  delete sinMarca.enBloques;
+  return sinMarca;
+};
+
+/** Lo que se guardaría: por competencia, con la C.F. desde los indicadores aplicada (regla 12). */
+export const notasCalculadas = (notas, { registro, celdas = {} } = {}) => {
+  const base = notasPorCompetencia(notas, registro);
+  const cantidad = Math.max(cantidadDe(registro), base?.competencias?.length || 0);
+  return aplicarCeldasIndicadores(base, celdas, cantidad).notas;
+};
+
+/**
+ * Notas por competencia vistas en las columnas del registro (bloques si agrupa).
+ * Una celda de bloque une las de sus competencias; si alguna tiene un cálculo
+ * distinto de lo puesto a mano, el bloque lo muestra («⚠️») con el valor que
+ * quedaría al aceptarlo.
+ */
+export const vistaEnColumnas = (notas, registro) => {
+  if (!notas || !registro?.agrupadas) return notas;
+  const aceptadas = notasConCalculoAceptado(notas);
+  const celda = (lista, ci, pi) => ({ indice: ci, celda: lista.competencias?.[ci]?.periodos?.[pi] });
+  return {
+    ...notas,
+    competencias: registro.columnas.map((columna) => ({
+      periodos: Array.from({ length: 4 }, (_, pi) => {
+        const unida = unirCeldas(columna.indices.map((ci) => celda(notas, ci, pi)));
+        const desactualizado = columna.indices.some((ci) => notas.competencias?.[ci]?.periodos?.[pi]?.desactualizado);
+        if (!desactualizado) return unida;
+        const conCalculo = unirCeldas(columna.indices.map((ci) => celda(aceptadas, ci, pi)));
+        return { ...unida, desactualizado: true, valorCalculado: conCalculo.p };
+      }),
+    })),
+  };
+};
+
+/**
+ * Escribir en una celda de la columna `columna` (bloque o competencia): el valor
+ * va a TODAS las competencias del bloque. Así el bloque muestra lo escrito y un
+ * cálculo posterior de una de ellas no lo cambia (regla 12: P a mano = ajuste).
+ */
+export const editarCelda = (notas, { registro, columna, periodo, campo, valor }) => {
+  const indices = registro?.agrupadas ? registro.columnas[columna]?.indices || [] : [columna];
+  const cantidad = Math.max(cantidadDe(registro), notas?.competencias?.length || 0, ...indices.map((i) => i + 1));
+  const actual = normalizarNotasCompetencias(notas, cantidad);
+  return {
+    ...actual,
+    competencias: actual.competencias.map((comp, ci) => (!indices.includes(ci) ? comp : {
+      ...comp,
+      periodos: comp.periodos.map((per, pi) => (pi !== periodo ? per
+        : campo === "p" ? { ...per, p: valor, ajusteManual: valor !== "", desactualizado: false }
+          : { ...per, [campo]: valor })),
+    })),
+  };
+};
+
+/** «Aceptar cálculo» en una columna: se acepta en cada competencia del bloque que lo tenga. */
+export const aceptarCalculo = (notas, { registro, columna, periodo }) => {
+  const indices = registro?.agrupadas ? registro.columnas[columna]?.indices || [] : [columna];
+  return {
+    ...notas,
+    competencias: (notas?.competencias || []).map((comp, ci) => (!indices.includes(ci) ? comp : {
+      ...comp,
+      periodos: (comp.periodos || []).map((per, pi) => (pi !== periodo || !per?.desactualizado
+        || per.valorCalculado === null || per.valorCalculado === undefined ? per : {
+          ...per, p: per.valorCalculado, rp: "", fuente: "instrumentos", ajusteManual: false, desactualizado: false,
+        })),
+    })),
+  };
+};

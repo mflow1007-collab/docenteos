@@ -143,6 +143,12 @@ export const obtenerResultadosEstudiante = async (estudianteId, { cursoId = "", 
 export const obtenerResultadosCurso = async (cursoId) =>
   (await leerResultados({ estricto: true })).filter((r) => String(r.cursoId || "") === String(cursoId));
 
+/** Resultados de varios cursos con UNA lectura: { [cursoId]: resultado[] }. Lanza si no se leen. */
+export const obtenerResultadosCursos = async (cursoIds = []) => {
+  const todos = await leerResultados({ estricto: true });
+  return Object.fromEntries(cursoIds.map((id) => [String(id), todos.filter((r) => String(r.cursoId || "") === String(id))]));
+};
+
 /**
  * Códigos de indicador DÉBILES para el grado+asignatura (todos sus cursos).
  * La siguiente unidad los marca (REFORZAR). Nunca lanza: sin datos → [].

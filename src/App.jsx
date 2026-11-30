@@ -17,6 +17,7 @@ import SubscriptionBanner from "./components/SubscriptionBanner.jsx";
 import { esUsuarioDocenteOS, cargoTieneModulo } from "./utils/permisos.js";
 import { useLocation, useNavigate } from "react-router-dom";
 import { enriquecerCursoInicial, aplicarRegistroACurso } from "./utils/cursoUtils.js";
+import { cargarIndicadoresCursos } from "./services/cfCursoService.js";
 import { conIdsEstudiantes } from "./utils/idEstudiante.js";
 import { aplicarHorariosACursos } from "./utils/horarioSemanal.js";
 import { aplicarListaACurso } from "./utils/horaExtra.js";
@@ -343,15 +344,17 @@ function AppInner() {
     cursos.find((curso) => curso.id === cursoSeleccionadoId) || null;
   const cursoRegistro = resolverCursoActivoGlobal(cursos, cursoSeleccionadoId);
 
+  // Promedio de las tarjetas = C.F. con el mismo cálculo que Mi Registro (cfDelRegistro)
   const sincronizarCursosConRegistros = useCallback(async (listaCursos) => {
+    const datosCF = await cargarIndicadoresCursos(listaCursos);
     return Promise.all(
       listaCursos.map(async (curso) => {
         try {
           const resultado = await obtenerRegistroCalificaciones(curso.id);
-          return aplicarRegistroACurso(curso, resultado.data);
+          return aplicarRegistroACurso(curso, resultado.data, datosCF[String(curso.id)]);
         } catch (err) {
           console.error("[App] Error al sincronizar curso con registro:", err);
-          return curso;
+          return aplicarRegistroACurso(curso, null, { error: err?.message || "no se pudo leer el registro" });
         }
       })
     );
