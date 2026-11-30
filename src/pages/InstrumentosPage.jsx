@@ -1665,12 +1665,14 @@ function InstrumentosPage({
         </div>
       </section>
 
-      {modal === "crear" && (
+      {/* «Editar» usa el mismo formulario con el instrumento cargado (antes el
+          estado "editar" no dibujaba nada y el botón no abría el formulario) */}
+      {(modal === "crear" || modal === "editar") && (
         <div className="modal-overlay-instrumentos" role="dialog" aria-modal="true">
           <div className="modal-card-instrumentos">
             <header>
               <div>
-                <p>Nuevo instrumento</p>
+                <p>{modal === "editar" ? "Editar instrumento" : "Nuevo instrumento"}</p>
                 <h2>{draft.tipo}</h2>
               </div>
               <button className="close-btn" onClick={() => setModal(null)}>×</button>

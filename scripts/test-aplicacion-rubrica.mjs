@@ -242,6 +242,12 @@ prueba("editar un instrumento: pregunta si cambia el máximo con notas y conserv
   assert.ok(editar.includes("usos: draft.usos ?? original?.usos ?? 0"));
 });
 
+prueba("«Editar» abre el formulario con el instrumento cargado", () => {
+  assert.ok(fuente.includes('setModal("editar")'), "abrirEdicion ya no pone el estado editar");
+  assert.ok(fuente.includes('{(modal === "crear" || modal === "editar") && ('), "el estado editar no dibuja el formulario");
+  assert.ok(fuente.includes('modal === "editar" ? "Editar instrumento" : "Nuevo instrumento"'));
+});
+
 prueba("la página usa textoGuardadoAplicacion con los aspectos del instrumento", () => {
   assert.ok(guardar.includes("textoGuardadoAplicacion({") && guardar.includes("aspectoRegistroIds: instrumentoHilo.aspectoRegistroIds"));
 });
