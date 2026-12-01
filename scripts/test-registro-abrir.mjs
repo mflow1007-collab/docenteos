@@ -45,11 +45,12 @@ check("abrir (calcular la vista y la C.F. en memoria) no cambia lo guardado: byt
 
 check("las vías de escritura de la página exigen un cambio del docente (autoguardado, borrador, salida)", () => {
   const src = readFileSync(new URL("../src/pages/RegistroCalificacionesPage.jsx", import.meta.url), "utf8");
-  if (!/const guardarBorradorLocal = useCallback\(\(\) => \{\n\s+if \(!cursoId \|\| !cambioDocente\) return;/.test(src)) throw new Error("el borrador local no exige cambio");
+  // 2026-12-01: además exige lectura «ok» del registro (puedeEscribirRegistro)
+  if (!/const guardarBorradorLocal = useCallback\(\(\) => \{\n(\s*\/\/[^\n]*\n)?\s+if \(!cursoId \|\| !cambioDocente( \|\| !puedeEscribirRegistro)?\) return;/.test(src)) throw new Error("el borrador local no exige cambio");
   // Cada efecto: desde «useEffect(» hasta su lista de dependencias
   const efectos = src.split("useEffect(").slice(1).map((e) => e.slice(0, e.indexOf("\n  }, ["))).filter((e) => e.includes("guardarRegistroCalificaciones(") || e.includes('addEventListener("beforeunload"'));
   if (efectos.length !== 2) throw new Error(`se esperaban 2 efectos que escriben, hay ${efectos.length}`);
-  for (const e of efectos) if (!/!cambioDocente\) return;/.test(e.slice(0, 200))) throw new Error("un efecto escribe sin cambio del docente");
+  for (const e of efectos) if (!/!cambioDocente( \|\| !puedeEscribirRegistro)?\) return;/.test(e.slice(0, 200))) throw new Error("un efecto escribe sin cambio del docente");
   // El recálculo de la C.F. es un useMemo: al abrir no toca el estado
   if (/useEffect\([^]*?recalcularCFDesdeIndicadores\(\)/.test(src)) throw new Error("la C.F. se recalcula sola al abrir");
   if (/notasEnBloques|notasDelRegistro/.test(src)) throw new Error("la página vuelve a convertir lo guardado a bloques");
