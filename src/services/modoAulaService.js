@@ -267,7 +267,19 @@ export const evaluarYRegistrar = async ({ instrumento, aplicaciones = [], claseT
           detalle: { fuente: "evaluar-y-registrar", claseId: resultado.claseId },
         },
       })),
-    }).catch((error) => ({ avisos: [`el resumen del registro no se guardó: ${error.message}`] }));
+    }).catch((error) => {
+      // E2d-2: un fallo inesperado del puente también se avisa por estudiante.
+      // No se sabe qué llegó a guardarse: se nombran el resumen y el expediente.
+      console.error("[evaluarYRegistrar] Puente legacy falló:", error);
+      return {
+        avisos: evaluados.map(({ aplicacion, resultado }) => ({
+          estudianteId: resultado.estudianteId,
+          nombre: resultado.estudianteNombre || aplicacion.estudianteNombre || aplicacion.estudianteId,
+          fallosNube: ["resumen", "expediente"],
+        })),
+      };
+    });
+    // E2d-2: avisos por estudiante { estudianteId, nombre, fallosNube } → mensajeAvisosExpediente
     avisos.push(...(legado?.avisos || []));
   }
 

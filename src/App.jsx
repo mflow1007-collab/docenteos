@@ -17,10 +17,12 @@ import SubscriptionBanner from "./components/SubscriptionBanner.jsx";
 import { esUsuarioDocenteOS, cargoTieneModulo } from "./utils/permisos.js";
 import { useLocation, useNavigate } from "react-router-dom";
 import { enriquecerCursoInicial, aplicarRegistroACurso } from "./utils/cursoUtils.js";
+import { cargarIndicadoresCursos } from "./services/cfCursoService.js";
 import { conIdsEstudiantes } from "./utils/idEstudiante.js";
 import { aplicarHorariosACursos } from "./utils/horarioSemanal.js";
 import { aplicarListaACurso } from "./utils/horaExtra.js";
 import { sincronizarCursoConGrupoAcademico, sincronizarCursosConGruposAcademicos } from "./services/gruposAcademicosService.js";
+import { vigilarEscritura } from "./utils/vigilarEscritura.js";
 import { SidebarGrupo, SidebarItem } from "./components/AppSidebar.jsx";
 import Inicio from "./components/Inicio.jsx";
 import Cursos from "./components/Cursos.jsx";
@@ -222,6 +224,28 @@ function AppInner() {
     navegar("cursos");
   };
 
+  // E1b: si el curso no llega a la nube, el docente lo ve (antes solo console.error).
+  // No hay reintento automático: al recargar, la lista de Firestore reemplaza la
+  // local (E1c). Sin conexión setDoc queda pendiente y no llega aquí (ver E1c).
+  const avisarCursoNoGuardado = (curso, error) => {
+    console.error("[App] No se guardó el curso en la nube:", curso?.id, error);
+    setErrorCarga(`No se guardó en la nube el curso ${curso?.nombre || ""}. Ve a Cursos, pulsa «Editar curso» y luego «Guardar curso» antes de recargar la página, o se perderá.`);
+  };
+
+  // E1b2: sin conexión, el guardado queda pendiente sin fallar. Aviso a los ~10 s,
+  // que se quita solo al confirmarse, y pregunta del navegador al cerrar/recargar.
+  const vigilarGuardadoCurso = (curso, promesa) => {
+    const aviso = `Sin conexión: el curso ${curso?.nombre || ""} todavía no está en la nube. No cierres ni recargues la página hasta que vuelva la conexión.`;
+    return vigilarEscritura(promesa, {
+      alEmpezar: () => setEscriturasCursoPendientes((n) => n + 1),
+      alTardar: () => setErrorCarga(aviso),
+      alTerminar: ({ tardo }) => {
+        setEscriturasCursoPendientes((n) => Math.max(0, n - 1));
+        if (tardo) setErrorCarga((actual) => (actual === aviso ? null : actual));
+      },
+    });
+  };
+
   const crearCurso = (cursoNuevo) => {
     // ID permanente para cada estudiante que aún no lo tenga (regla única)
     const nuevoCurso = conIdsEstudiantes(cursoNuevo);
@@ -230,15 +254,15 @@ function AppInner() {
       setCursoSeleccionadoId(nuevoCurso.id);
       guardarCursoActivoId(nuevoCurso.id);
     }
-    sincronizarCursoConGrupoAcademico(nuevoCurso)
+    vigilarGuardadoCurso(nuevoCurso, sincronizarCursoConGrupoAcademico(nuevoCurso, { onErrorNube: setErrorCarga })
       .then((cursoSync) => {
         setCursos((prev) => prev.map((curso) => curso.id === cursoSync.id ? enriquecerCursoInicial(cursoSync) : curso));
         return guardarCursoFS(cursoSync);
       })
       .catch((err) => {
         console.error("[App] Error al sincronizar/guardar curso:", err);
-        guardarCursoFS(nuevoCurso).catch((error) => console.error("[App] Error al guardar curso:", error));
-      });
+        return guardarCursoFS(nuevoCurso).catch((error) => avisarCursoNoGuardado(nuevoCurso, error));
+      }));
   };
 
   const abrirHorarioCurso = (cursoId) => {
@@ -271,15 +295,15 @@ function AppInner() {
     if (cursoSeleccionadoId === cursoActualizado.id) {
       setCursoSeleccionadoId(cursoActualizado.id);
     }
-    sincronizarCursoConGrupoAcademico(cursoActualizado)
+    vigilarGuardadoCurso(cursoActualizado, sincronizarCursoConGrupoAcademico(cursoActualizado, { onErrorNube: setErrorCarga })
       .then((cursoSync) => {
         setCursos((prev) => prev.map((curso) => curso.id === cursoSync.id ? enriquecerCursoInicial(cursoSync) : curso));
         return guardarCursoFS(cursoSync);
       })
       .catch((err) => {
         console.error("[App] Error al sincronizar/actualizar curso:", err);
-        guardarCursoFS(cursoActualizado).catch((error) => console.error("[App] Error al actualizar curso:", error));
-      });
+        return guardarCursoFS(cursoActualizado).catch((error) => avisarCursoNoGuardado(cursoActualizado, error));
+      }));
   };
 
   const eliminarCurso = (idCurso) => {
@@ -320,15 +344,17 @@ function AppInner() {
     cursos.find((curso) => curso.id === cursoSeleccionadoId) || null;
   const cursoRegistro = resolverCursoActivoGlobal(cursos, cursoSeleccionadoId);
 
+  // Promedio de las tarjetas = C.F. con el mismo cálculo que Mi Registro (cfDelRegistro)
   const sincronizarCursosConRegistros = useCallback(async (listaCursos) => {
+    const datosCF = await cargarIndicadoresCursos(listaCursos);
     return Promise.all(
       listaCursos.map(async (curso) => {
         try {
           const resultado = await obtenerRegistroCalificaciones(curso.id);
-          return aplicarRegistroACurso(curso, resultado.data);
+          return aplicarRegistroACurso(curso, resultado.data, datosCF[String(curso.id)]);
         } catch (err) {
           console.error("[App] Error al sincronizar curso con registro:", err);
-          return curso;
+          return aplicarRegistroACurso(curso, null, { error: err?.message || "no se pudo leer el registro" });
         }
       })
     );
@@ -395,6 +421,17 @@ function AppInner() {
   }, [user?.uid, navegar]);
 
   const [errorCarga, setErrorCarga] = useState(null);
+  const [escriturasCursoPendientes, setEscriturasCursoPendientes] = useState(0);
+  const hayEscriturasCursoPendientes = escriturasCursoPendientes > 0;
+
+  // E1b2: mientras haya guardados de curso sin confirmar, el navegador pregunta
+  // antes de cerrar o recargar. Se quita al llegar a 0.
+  useEffect(() => {
+    if (!hayEscriturasCursoPendientes) return undefined;
+    const preguntar = (e) => { e.preventDefault(); e.returnValue = ""; };
+    window.addEventListener("beforeunload", preguntar);
+    return () => window.removeEventListener("beforeunload", preguntar);
+  }, [hayEscriturasCursoPendientes]);
 
   // Cargar cursos desde Firestore al montar
   useEffect(() => {
@@ -405,7 +442,7 @@ function AppInner() {
         if (!activo) return;
         if (resultado.success && resultado.data.length > 0) {
           const base = resultado.data.map((c, i) => enriquecerCursoInicial(c, i));
-          const conGrupo = await sincronizarCursosConGruposAcademicos(base);
+          const conGrupo = await sincronizarCursosConGruposAcademicos(base, { onErrorNube: setErrorCarga });
           const enriquecidos = await sincronizarCursosConRegistros(conGrupo.map((c, i) => enriquecerCursoInicial(c, i)));
           if (!activo) return;
           setCursos(enriquecidos);
@@ -501,7 +538,7 @@ function AppInner() {
   const refrescarCursosDesdeRegistros = useCallback(() => {
     if (!cursosLoaded || !cursos.length) return;
 
-    sincronizarCursosConGruposAcademicos(cursos)
+    sincronizarCursosConGruposAcademicos(cursos, { onErrorNube: setErrorCarga })
       .then((conGrupo) => sincronizarCursosConRegistros(conGrupo))
       .then((sincronizados) => setCursos(sincronizados.map((curso, indice) => enriquecerCursoInicial(curso, indice))))
       .catch((err) => console.error("[App] Error al refrescar cursos desde registros:", err));

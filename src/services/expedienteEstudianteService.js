@@ -1,5 +1,12 @@
-import { doc, setDoc, getDoc, serverTimestamp } from 'firebase/firestore';
+import { doc, getDoc, runTransaction, serverTimestamp } from 'firebase/firestore';
 import { auth, db } from '../firebase.js';
+import { conTiempoLimite } from '../utils/vigilarEscritura.js';
+
+// E2d: topes únicos del expediente, compartidos por los dos escritores
+// (este servicio y nucleoPedagogicoService). Antes el timeline se recortaba a
+// 60 aquí y a 80 allá: cada guardado desde el Registro borraba las 61–80.
+export const TOPE_TIMELINE_EXPEDIENTE = 80;
+export const TOPE_EVIDENCIAS_EXPEDIENTE = 120;
 
 // ─── ID determinístico por estudiante dentro de un curso ──────────────────────
 export function estudianteDocId(cursoId, estId) {
@@ -136,7 +143,7 @@ export async function escribirExpedienteDesdeRegistro({
   grado,
   estudiantesModificados = null,
 }) {
-  if (!auth?.currentUser || !db) return;
+  if (!auth?.currentUser || !db) return { fallidos: [] };
   const uid = auth.currentUser.uid;
 
   // Si se pasa una lista de IDs modificados, solo actualizar esos estudiantes
@@ -145,7 +152,7 @@ export async function escribirExpedienteDesdeRegistro({
     ? estudiantes.filter((est) => filtro.has(est.id))
     : estudiantes;
 
-  if (estudiantesAActualizar.length === 0) return;
+  if (estudiantesAActualizar.length === 0) return { fallidos: [] };
 
   const writes = estudiantesAActualizar.map(async (est) => {
     const docId = estudianteDocId(cursoId, est.id);
@@ -162,41 +169,75 @@ export async function escribirExpedienteDesdeRegistro({
 
     const ref = doc(db, 'usuarios', uid, 'expedientesEstudiantes', docId);
 
-    // Leer timeline existente para hacer merge (max 60 entradas)
-    let timelinePrevio = [];
-    try {
-      const snap = await getDoc(ref);
-      if (snap.exists()) timelinePrevio = snap.data().timeline ?? [];
-    } catch { /* sin acceso previo, empezar limpio */ }
+    // E2d: leer → fusionar → escribir en una transacción. Si otro escritor
+    // (evidencias, otra pestaña) cambia el documento, Firestore repite la fusión
+    // con lo nuevo: nadie borra lo que agregó el otro. Sin conexión rechaza.
+    // E2c (auditoría 2026-11-27): si la lectura falla NO se escribe (con merge,
+    // el timeline se reemplazaría solo con las entradas nuevas). El error
+    // rechaza: allSettled lo cuenta como fallido y E2 lo deja pendiente.
+    await runTransaction(db, async (tx) => {
+      const snap = await tx.get(ref);
+      const timelinePrevio = snap.exists() ? (snap.data().timeline ?? []) : [];
 
-    // Deduplicar por id y truncar
-    const idsNuevos = new Set(nuevoTimeline.map((e) => e.id));
-    const merged = [
-      ...nuevoTimeline,
-      ...timelinePrevio.filter((e) => !idsNuevos.has(e.id)),
-    ].slice(0, 60);
+      // Deduplicar por id y truncar
+      const idsNuevos = new Set(nuevoTimeline.map((e) => e.id));
+      const merged = [
+        ...nuevoTimeline,
+        ...timelinePrevio.filter((e) => !idsNuevos.has(e.id)),
+      ].slice(0, TOPE_TIMELINE_EXPEDIENTE);
 
-    await setDoc(
-      ref,
-      {
-        id: docId,
-        nombre: est.nombre,
-        cursoId,
-        cursoNombre,
-        area,
-        grado,
-        promedio,
-        asistenciaPct,
-        evaluaciones,
-        observacion: observaciones?.[est.id] ?? '',
-        timeline: merged,
-        actualizadoEn: serverTimestamp(),
-      },
-      { merge: true }
-    );
+      tx.set(
+        ref,
+        {
+          id: docId,
+          nombre: est.nombre,
+          cursoId,
+          cursoNombre,
+          area,
+          grado,
+          promedio,
+          asistenciaPct,
+          evaluaciones,
+          observacion: observaciones?.[est.id] ?? '',
+          timeline: merged,
+          actualizadoEn: serverTimestamp(),
+        },
+        { merge: true }
+      );
+    });
   });
 
-  await Promise.allSettled(writes);
+  // E2 (auditoría 2026-11-27): antes allSettled descartaba los fallos.
+  const resultados = await Promise.allSettled(writes);
+  const fallidos = [];
+  resultados.forEach((r, i) => {
+    if (r.status === 'rejected') {
+      fallidos.push(estudiantesAActualizar[i].id);
+      console.error('[expediente] No se actualizó el expediente de', estudiantesAActualizar[i].id, r.reason);
+    }
+  });
+  return { fallidos };
+}
+
+/**
+ * E2: escribe el expediente con tiempo límite y NUNCA lanza ni se queda esperando.
+ * Devuelve { estado: 'ok' | 'parcial' | 'sin_conexion' | 'error', pendientes: [ids] }.
+ * Los pendientes son los estudiantes que hay que volver a marcar como modificados.
+ */
+export async function escribirExpedienteConLimite(params, { esperaMs = 10000 } = {}) {
+  const todos = params.estudiantesModificados ?? (params.estudiantes || []).map((e) => e.id);
+  try {
+    const r = await conTiempoLimite(escribirExpedienteDesdeRegistro(params), esperaMs);
+    if (r.vencido) {
+      console.warn('[expediente] Sin confirmar tras', esperaMs, 'ms; quedan pendientes', todos);
+      return { estado: 'sin_conexion', pendientes: todos };
+    }
+    const fallidos = r.valor?.fallidos ?? [];
+    return { estado: fallidos.length ? 'parcial' : 'ok', pendientes: fallidos };
+  } catch (error) {
+    console.error('[expediente] No se actualizó el expediente:', error);
+    return { estado: 'error', pendientes: todos };
+  }
 }
 
 // ─── Lee el expediente de un estudiante ──────────────────────────────────────

@@ -483,8 +483,9 @@ const actualizarRegistroFake = (resultado, { instrumentos: insPlan, resultadosEs
 const rJuan = [r1, r2, r3]; // 40/50 + 20/25 + 22/25 = 82%
 let notasJuan = actualizarRegistroFake(r1, { instrumentos, resultadosEstudiante: rJuan });
 assert.equal(notasJuan.length, 3);
-// aspecto 1 (34 pts) al 82% → 28 pts
-assert.equal(notasJuan[0].valorCalculado, Math.round(0.82 * 34));
+// aspecto 1 (34 pts) al 82% → 27.88 pts (2.ª entrega 2026-11-30: 2 decimales;
+// la única ronda a entero es la celda de la C.F.)
+assert.equal(notasJuan[0].valorCalculado, 27.88);
 assert.equal(notasJuan[0].valorObtenido, notasJuan[0].valorCalculado);
 assert.equal(notasJuan[0].ajusteManual, false);
 ok(`nota automática por aspecto: 82% de 34 pts = ${notasJuan[0].valorCalculado} (origen instrumento, sin ajuste)`);
@@ -501,13 +502,13 @@ const notaAjustada = store.get(rutaNota(`est-juan-perez-1_${aspectoIds[0]}`));
 assert.equal(notaAjustada.valorObtenido, 32);        // ajuste RESPETADO
 assert.equal(notaAjustada.ajusteManual, true);
 assert.equal(notaAjustada.desactualizado, true);     // marcado para el docente
-assert.equal(notaAjustada.valorCalculado, Math.round(0.87 * 34));
+assert.equal(notaAjustada.valorCalculado, 29.58); // 87 % de 34, con 2 decimales
 ok("nuevo resultado NO pisa el ajuste manual: valorObtenido 32 intacto, desactualizado=true, cálculo actualizado");
 
 // El docente acepta el cálculo automático (botón "Aceptar" en el Registro)
 const notaAceptada = { ...notaAjustada, valorObtenido: notaAjustada.valorCalculado, ajusteManual: false, motivoAjuste: "", desactualizado: false };
 setDocFake(rutaNota(notaAjustada.notaId), notaAceptada, { merge: true });
-assert.equal(store.get(rutaNota(notaAjustada.notaId)).valorObtenido, Math.round(0.87 * 34));
+assert.equal(store.get(rutaNota(notaAjustada.notaId)).valorObtenido, 29.58);
 ok("'Aceptar cálculo' vuelve a enganchar la nota a la automatización");
 
 // ─── 8. Regla 12 en las celdas del registro legacy (puentes parcheados) ──────

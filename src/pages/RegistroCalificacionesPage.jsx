@@ -15,21 +15,23 @@ import {
   obtenerRegistroNotas,
 } from "../firebase";
 import { avisosGradoDelCurso } from "../services/planCurso.js";
-import { evidenciasVigentes, validarPonderacion } from "../services/hiloPedagogico.js";
+import { dosDecimales, evidenciasVigentes, validarPonderacion } from "../services/hiloPedagogico.js";
 import { obtenerAvanceCurricular, obtenerResultadosCurso } from "../services/avanceCurricularService.js";
 import { obtenerActividadesPorCurso } from "../services/actividadesService.js";
 import { construirInformeCurso, htmlInformeCurso, periodoDeFecha } from "../services/informesSeguimiento.js";
 import { fechaLocalISO } from "../services/hiloPedagogico.js";
 import { obtenerAsistenciaCurso, obtenerSuspensiones } from "../services/asistenciaService.js";
 import { calendarioParaFecha, proximaEntregaReportes } from "../data/calendarioEscolarMINERD.js";
-import { escribirExpedienteDesdeRegistro } from "../services/expedienteEstudianteService.js";
+import { escribirExpedienteConLimite } from "../services/expedienteEstudianteService.js";
+import { esperarOFallar } from "../utils/vigilarEscritura.js";
 import { aceptarCalculoAutomatico } from "../services/registroService.js";
 import { esRegistroAnecdotico } from "../utils/registroAnecdotico.js";
 import { escHtml } from "../utils/html.js";
 import { revisarListaEstudiantes } from "../utils/listaEstudiantes.js";
 import AvisoListaEstudiantes from "../components/AvisoListaEstudiantes.jsx";
-import { aplicarCeldasIndicadores, calcularResumenEstudiante, celdasDesdeIndicadores, normalizarNotasCompetencias } from "../utils/resumenCalificaciones.js";
-import { columnasDelRegistro, notasDelRegistro, notasEnBloques } from "../utils/bloquesCompetencia.js";
+import { calcularResumenEstudiante, celdasDesdeIndicadores, completivaAplica, extraordinariaAplica, normalizarNotasCompetencias } from "../utils/resumenCalificaciones.js";
+import { columnasDelRegistro } from "../utils/bloquesCompetencia.js";
+import { aceptarCalculo, editarCelda, notasCalculadas, vistaEnColumnas } from "../utils/registroVista.js";
 import { depurarDatosLegado, idEstudiante, idsAmbiguosEstudiante, idsLegadoEstudiante } from "../utils/idEstudiante.js";
 import { useAuth } from "../context/AuthContext.jsx";
 import { AIService } from "../services/ai/AIService.js";
@@ -340,15 +342,11 @@ function RegistroPage({
     return () => { vivo = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- el curso cambia junto con su id
   }, [curso?.id]);
-  // Columnas de calificación = bloques del registro oficial (Secundaria). Las notas
-  // guardadas con una columna por competencia se unen conservando lo que había.
+  // Columnas de calificación = bloques del registro oficial (Secundaria). Solo
+  // presentación: lo guardado sigue por competencia (src/utils/registroVista.js).
   const registroColumnas = useMemo(
     () => columnasDelRegistro(competencias, { nivel: curso?.nivel || "Secundaria", area: curso?.area || curso?.asignatura || "" }),
     [competencias, curso?.nivel, curso?.area, curso?.asignatura]
-  );
-  const notasBloques = useMemo(
-    () => Object.fromEntries(Object.entries(notasEstudiantes).map(([id, notas]) => [id, notasEnBloques(notas, registroColumnas)])),
-    [notasEstudiantes, registroColumnas]
   );
   const [evaluacionesInstrumentos, setEvaluacionesInstrumentos] = useState({});
   const [registroAspectos, setRegistroAspectos] = useState([]);
@@ -363,7 +361,9 @@ function RegistroPage({
   const [hiloListo, setHiloListo] = useState("");
   const [resultadosCurso, setResultadosCurso] = useState({ cursoId: "", lista: [], error: "" });
   const [avisoCF, setAvisoCF] = useState(null);
-  const cfAplicadaRef = useRef("");
+  // Abrir no escribe nada: autoguardado y borrador solo tras un cambio del docente
+  const [cambioDocente, setCambioDocente] = useState(false);
+  const marcarCambio = () => setCambioDocente(true);
   const notasPendientesRef = useRef({});
   const estudiantesModificadosRef = useRef(new Set());
   const [guardando, setGuardando] = useState(false);
@@ -454,6 +454,46 @@ function RegistroPage({
     if (data.evaluacionesInstrumentos) setEvaluacionesInstrumentos(data.evaluacionesInstrumentos);
   };
 
+  // F7 — C.F. desde las notas por indicador, EN MEMORIA (columna = competencia de
+  // la malla, período = fecha del resultado). Regla 12: no pisa lo puesto a mano.
+  // Abrir solo calcula y muestra; se guarda con el próximo cambio del docente.
+  const calculoCF = useMemo(() => {
+    if (mallaCompetencias.estado !== "ok" || registroListo !== cursoId || hiloListo !== cursoId) return null;
+    if (resultadosCurso.cursoId !== cursoId || resultadosCurso.error) return null;
+    const notasLista = Object.values(registroNotas);
+    const sinCompetencia = new Set();
+    let sinPeriodo = 0;
+    const celdas = Object.fromEntries(estudiantes.map((est, i) => {
+      const { resultados } = depurarDatosLegado({ resultados: resultadosCurso.lista }, idsAmbiguosEstudiante(est, i));
+      const r = celdasDesdeIndicadores({
+        competencias, aspectos: registroAspectos, instrumentos: instrumentosCurso, resultados,
+        notas: notasLista, ids: [est.id, ...idsLegadoEstudiante(est, i, { cursoId })], nivel: curso?.nivel || "Secundaria",
+      });
+      r.sinCompetencia.forEach((c) => sinCompetencia.add(c));
+      sinPeriodo += r.sinPeriodo;
+      return [est.id, r.celdas];
+    }));
+    return { celdas, sinCompetencia: [...sinCompetencia], sinPeriodo };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- curso cambia junto con cursoId
+  }, [mallaCompetencias.estado, registroListo, hiloListo, cursoId, resultadosCurso, registroNotas, estudiantes, competencias, registroAspectos, instrumentosCurso]);
+
+  // Lo que se guardaría (por competencia, con la C.F. calculada) y lo que se ve (bloques)
+  const notasGuardables = useMemo(() => {
+    const ids = new Set([...Object.keys(notasEstudiantes), ...Object.keys(calculoCF?.celdas || {})]);
+    const salida = {};
+    for (const id of ids) {
+      const guardadas = notasEstudiantes[id];
+      const celdas = calculoCF?.celdas?.[id] || {};
+      if (!guardadas && !Object.keys(celdas).length) continue;
+      salida[id] = notasCalculadas(guardadas, { registro: registroColumnas, celdas });
+    }
+    return salida;
+  }, [notasEstudiantes, calculoCF, registroColumnas]);
+  const notasVista = useMemo(
+    () => Object.fromEntries(Object.entries(notasGuardables).map(([id, notas]) => [id, vistaEnColumnas(notas, registroColumnas)])),
+    [notasGuardables, registroColumnas]
+  );
+
   const crearPayloadRegistro = useCallback(() => ({
     cursoId,
     area,
@@ -461,21 +501,21 @@ function RegistroPage({
     seccion,
     anioEscolar,
     nivel: "secundaria",
-    notasEstudiantes: notasBloques,
+    notasEstudiantes: notasGuardables,
     asistencia,
     observaciones,
     evaluacionesInstrumentos,
     updatedAt: new Date().toISOString(),
-  }), [cursoId, area, grado, seccion, anioEscolar, notasBloques, asistencia, observaciones, evaluacionesInstrumentos]);
+  }), [cursoId, area, grado, seccion, anioEscolar, notasGuardables, asistencia, observaciones, evaluacionesInstrumentos]);
 
   const guardarBorradorLocal = useCallback(() => {
-    if (!cursoId) return;
+    if (!cursoId || !cambioDocente) return;
     try {
       localStorage.setItem(draftKey, JSON.stringify(crearPayloadRegistro()));
     } catch {
       // Si localStorage falla, el botón Guardar sigue intentando persistir.
     }
-  }, [cursoId, draftKey, crearPayloadRegistro]);
+  }, [cursoId, cambioDocente, draftKey, crearPayloadRegistro]);
 
   useEffect(() => {
     setAsistencia((prev) => {
@@ -501,6 +541,7 @@ function RegistroPage({
   useEffect(() => {
     if (!cursoId) return;
     registroCargadoRef.current = false;
+    setCambioDocente(false);
 
     try {
       const borrador = localStorage.getItem(draftKey);
@@ -580,7 +621,7 @@ function RegistroPage({
   }, [registroNotas]);
 
   useEffect(() => {
-    if (!cursoId || !registroCargadoRef.current) return;
+    if (!cursoId || !registroCargadoRef.current || !cambioDocente) return;
 
     const timer = setTimeout(() => {
       const payload = crearPayloadRegistro();
@@ -592,15 +633,17 @@ function RegistroPage({
           : { estado: "error", mensaje: "sin sesión o sin conexión" }))
         .catch((error) => {
           // El borrador local ya quedó protegido; el guardado remoto se reintenta con el siguiente cambio.
-          setEstadoNube({ estado: "error", mensaje: error?.message || "error desconocido" });
+          // Sin detalle técnico al docente (como en E2): va a la consola.
+          console.error("[Registro] Autoguardado en la nube falló:", error);
+          setEstadoNube({ estado: "error", mensaje: "revisa la conexión" });
         });
     }, 700);
 
     return () => clearTimeout(timer);
-  }, [cursoId, registroCargadoRef, crearPayloadRegistro, guardarBorradorLocal]);
+  }, [cursoId, registroCargadoRef, cambioDocente, crearPayloadRegistro, guardarBorradorLocal]);
 
   useEffect(() => {
-    if (!cursoId || !registroCargadoRef.current) return;
+    if (!cursoId || !registroCargadoRef.current || !cambioDocente) return;
 
     const flush = () => guardarBorradorLocal();
     window.addEventListener("beforeunload", flush);
@@ -613,7 +656,7 @@ function RegistroPage({
       window.removeEventListener("pagehide", flush);
       document.removeEventListener("visibilitychange", flush);
     };
-  }, [cursoId, registroCargadoRef, guardarBorradorLocal]);
+  }, [cursoId, registroCargadoRef, cambioDocente, guardarBorradorLocal]);
 
   const codigosComp = useMemo(() => {
     if (registroColumnas.agrupadas) return registroColumnas.columnas.map((col) => col.id);
@@ -628,90 +671,42 @@ function RegistroPage({
     [mesActivo, anioEscolar]
   );
 
-  const getNotasEstudiante = (id) => normalizarNotasCompetencias(notasBloques[id], cantidadCompetencias);
+  const getNotasEstudiante = (id) => normalizarNotasCompetencias(notasVista[id], cantidadCompetencias);
 
+  // Escribir en una celda de columna (bloque o competencia): va a todas las
+  // competencias del bloque, sobre lo guardado con la C.F. calculada (registroVista).
   const actualizarNotaEstudiante = (estId, compIdx, periodoIdx, campo, valor) => {
     estudiantesModificadosRef.current.add(estId);
-    setNotasEstudiantes((prev) => {
-      const actual = normalizarNotasCompetencias(notasDelRegistro(prev[estId], registroColumnas), cantidadCompetencias);
-      return {
-        ...prev,
-        [estId]: {
-          ...actual,
-          competencias: actual.competencias.map((comp, ci) =>
-            ci !== compIdx ? comp : {
-              ...comp,
-              periodos: comp.periodos.map((per, pi) =>
-                pi !== periodoIdx ? per
-                  // Regla 12: la P escrita a mano no la pisa el cálculo desde los indicadores
-                  : campo === "p" ? { ...per, p: valor, ajusteManual: valor !== "", desactualizado: false }
-                  : { ...per, [campo]: valor }
-              ),
-            }
-          ),
-        },
-      };
-    });
+    marcarCambio();
+    setNotasEstudiantes((prev) => ({
+      ...prev,
+      [estId]: editarCelda(notasGuardables[estId] || prev[estId], { registro: registroColumnas, columna: compIdx, periodo: periodoIdx, campo, valor }),
+    }));
   };
 
   // Acepta el nuevo cálculo de una celda con ajuste manual («⚠️ Nuevo cálculo»)
   const aceptarCalculoCelda = (estId, compIdx, periodoIdx) => {
     estudiantesModificadosRef.current.add(estId);
-    setNotasEstudiantes((prev) => {
-      const actual = normalizarNotasCompetencias(notasDelRegistro(prev[estId], registroColumnas), cantidadCompetencias);
-      return {
-        ...prev,
-        [estId]: {
-          ...actual,
-          competencias: actual.competencias.map((comp, ci) => ci !== compIdx ? comp : {
-            ...comp,
-            periodos: comp.periodos.map((per, pi) => pi !== periodoIdx ? per : {
-              ...per, p: per.valorCalculado, rp: "", fuente: "instrumentos", ajusteManual: false, desactualizado: false,
-            }),
-          }),
-        },
-      };
-    });
+    marcarCambio();
+    setNotasEstudiantes((prev) => ({
+      ...prev,
+      [estId]: aceptarCalculo(notasGuardables[estId] || prev[estId], { registro: registroColumnas, columna: compIdx, periodo: periodoIdx }),
+    }));
   };
 
-  // F7 — Lleva las notas por indicador a la C.F. (columna = competencia de la
-  // malla, período = fecha del resultado). Regla 12: no pisa lo puesto a mano.
+  // Botón «Recalcular»: el docente pide poner la C.F. al día → se guarda.
   const recalcularCFDesdeIndicadores = () => {
-    if (mallaCompetencias.estado !== "ok") return;
-    const notasLista = Object.values(registroNotas);
-    const sinCompetencia = new Set();
-    let sinPeriodo = 0;
-    const porEstudiante = estudiantes.map((est, i) => {
-      const { resultados } = depurarDatosLegado({ resultados: resultadosCurso.lista }, idsAmbiguosEstudiante(est, i));
-      const r = celdasDesdeIndicadores({
-        competencias: registroColumnas.columnas, aspectos: registroAspectos, instrumentos: instrumentosCurso, resultados,
-        notas: notasLista, ids: [est.id, ...idsLegadoEstudiante(est, i, { cursoId })], nivel: curso?.nivel || "Secundaria",
-      });
-      r.sinCompetencia.forEach((c) => sinCompetencia.add(c));
-      sinPeriodo += r.sinPeriodo;
-      return [est.id, r.celdas];
-    });
-    let cambios = 0;
-    setNotasEstudiantes((prev) => {
-      const next = { ...prev };
-      for (const [estId, celdas] of porEstudiante) {
-        const r = aplicarCeldasIndicadores(notasDelRegistro(prev[estId], registroColumnas), celdas, cantidadCompetencias);
-        if (!r.cambios) continue;
-        cambios += r.cambios;
-        next[estId] = r.notas;
-        estudiantesModificadosRef.current.add(estId);
-      }
-      return cambios ? next : prev;
-    });
-    setAvisoCF({ fecha: new Date().toLocaleTimeString("es-DO"), sinCompetencia: [...sinCompetencia], sinPeriodo });
+    if (!calculoCF) return;
+    Object.keys(notasGuardables).forEach((id) => estudiantesModificadosRef.current.add(id));
+    marcarCambio();
+    setNotasEstudiantes((prev) => ({ ...prev, ...notasGuardables }));
+    setAvisoCF({ fecha: new Date().toLocaleTimeString("es-DO") });
   };
 
   const actualizarExtraEstudiante = (estId, campo, valor) => {
     estudiantesModificadosRef.current.add(estId);
-    setNotasEstudiantes((prev) => {
-      const actual = normalizarNotasCompetencias(notasDelRegistro(prev[estId], registroColumnas), cantidadCompetencias);
-      return { ...prev, [estId]: { ...actual, [campo]: valor } };
-    });
+    marcarCambio();
+    setNotasEstudiantes((prev) => ({ ...prev, [estId]: { ...(notasGuardables[estId] || prev[estId] || {}), [campo]: valor } }));
   };
 
   useEffect(() => {
@@ -722,17 +717,6 @@ function RegistroPage({
       .catch((e) => { if (vivo) setResultadosCurso({ cursoId, lista: [], error: e?.message || "error de lectura" }); });
     return () => { vivo = false; };
   }, [cursoId]);
-
-  // Al abrir el curso, con todo cargado, la C.F. se pone al día una vez sola
-  // (luego, con el botón). Si los resultados no se leyeron, no se calcula.
-  useEffect(() => {
-    if (cfAplicadaRef.current === cursoId) return;
-    if (mallaCompetencias.estado !== "ok" || registroListo !== cursoId || hiloListo !== cursoId) return;
-    if (resultadosCurso.cursoId !== cursoId || resultadosCurso.error) return;
-    cfAplicadaRef.current = cursoId;
-    recalcularCFDesdeIndicadores();
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- se dispara cuando todo está cargado
-  }, [cursoId, mallaCompetencias.estado, registroListo, hiloListo, resultadosCurso, competencias]);
 
   const resumen = useMemo(() => {
     const asistenciaGeneral = promedio(
@@ -774,9 +758,10 @@ function RegistroPage({
     // (notasEstudiantes, cantidadCompetencias) ya están listadas; incluirla
     // recalcularía el memo en cada render sin cambio de datos.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [asistencia, notasBloques, estudiantes, cantidadCompetencias]);
+  }, [asistencia, notasVista, estudiantes, cantidadCompetencias]);
 
   const actualizarAsistencia = (estudianteId, mes, semanaIdx, diaIdx, valor) => {
+    marcarCambio();
     setAsistencia((prev) =>
       prev.map((est) => {
         if (est.id !== estudianteId) return est;
@@ -790,6 +775,7 @@ function RegistroPage({
   };
 
   const actualizarObservacion = (estudianteId, texto) => {
+    marcarCambio();
     setObservaciones((prev) => ({
       ...prev,
       [estudianteId]: texto,
@@ -838,7 +824,7 @@ function RegistroPage({
     const notas = aspectosActivos.map((aspecto) => obtenerNotaAspecto(estudianteId, aspecto.aspectoId));
     const notasValidas = notas.filter((nota) => nota && nota.valorObtenido !== "" && nota.valorObtenido !== null && nota.valorObtenido !== undefined);
     const pendientes = aspectosActivos.length - notasValidas.length;
-    const totalObtenido = notasValidas.reduce((total, nota) => total + (Number(nota.valorObtenido) || 0), 0);
+    const totalObtenido = dosDecimales(notasValidas.reduce((total, nota) => total + (Number(nota.valorObtenido) || 0), 0));
     const totalMaximo = aspectosActivos.reduce((total, aspecto) => total + (Number(aspecto.puntajeMaximo) || 0), 0);
     const porcentaje = totalMaximo > 0 ? Math.round((totalObtenido / totalMaximo) * 100) : 0;
     return { totalObtenido, totalMaximo, porcentaje, pendientes };
@@ -1054,36 +1040,26 @@ function RegistroPage({
   const handleGuardar = async () => {
     setGuardando(true);
     setMensajeGuardado(null);
+    let mensajeFinal = null;
     try {
-      await guardarRegistroCalificaciones({
+      // E2b: sin conexión, getDoc/setDoc del registro pueden quedar pendientes; a los
+      // ~10 s se libera el botón y cae en el catch con el mensaje de "no se guardó".
+      const { mode } = await esperarOFallar(guardarRegistroCalificaciones({
         cursoId,
         area,
         grado,
         seccion,
         anioEscolar,
         nivel: "secundaria",
-        notasEstudiantes: notasBloques,
+        notasEstudiantes: notasGuardables,
         asistencia,
         observaciones,
         evaluacionesInstrumentos,
         desdePagina: true,
-      });
+      }), 10000, "el registro no se confirmó en la nube a tiempo");
       guardarBorradorLocal();
-      setEstadoNube({ estado: "ok", hora: new Date().toLocaleTimeString("es-DO") });
-      // Escritura silenciosa al expediente — solo estudiantes con notas modificadas
-      const modificados = [...estudiantesModificadosRef.current];
-      estudiantesModificadosRef.current = new Set();
-      escribirExpedienteDesdeRegistro({
-        estudiantes,
-        notasEstudiantes: notasBloques,
-        asistencia,
-        observaciones,
-        cursoId,
-        cursoNombre,
-        area,
-        grado,
-        estudiantesModificados: modificados.length > 0 ? modificados : null,
-      }).catch(() => {});
+      // E2: el resumen del curso (promedios, asistencia) se actualiza siempre,
+      // también en modo local, y no depende del expediente.
       if (curso && typeof onActualizarCurso === "function") {
         const estudiantesDetalle = estudiantes.map((est) => {
           const notas = getNotasEstudiante(est.id);
@@ -1112,13 +1088,49 @@ function RegistroPage({
             : curso.promedio,
         });
       }
-      setMensajeGuardado({ tipo: "ok", texto: "✅ Registro guardado correctamente." });
+      // E2: sin sesión el registro solo queda en este equipo; no decir "en la nube".
+      if (mode !== "firebase") {
+        setEstadoNube({ estado: "error", mensaje: "sin sesión en la nube" });
+        mensajeFinal = { tipo: "error", texto: "⚠️ El registro se guardó solo en este equipo, no en la nube. Inicia sesión y pulsa «Guardar» de nuevo." };
+        return;
+      }
+      setEstadoNube({ estado: "ok", hora: new Date().toLocaleTimeString("es-DO") });
+      // E2: expediente con tiempo límite. Los pendientes vuelven a marcarse para
+      // reintentar con el próximo «Guardar»; lo editado durante el guardado se conserva.
+      const modificados = [...estudiantesModificadosRef.current];
+      estudiantesModificadosRef.current = new Set();
+      const expediente = await escribirExpedienteConLimite({
+        estudiantes,
+        // 497e1cc: el expediente recibe la vista por bloques (lo guardado sigue por competencia)
+        notasEstudiantes: notasVista,
+        asistencia,
+        observaciones,
+        cursoId,
+        cursoNombre,
+        area,
+        grado,
+        estudiantesModificados: modificados.length > 0 ? modificados : null,
+      });
+      expediente.pendientes.forEach((id) => estudiantesModificadosRef.current.add(id));
+      mensajeFinal =
+        expediente.estado === "ok"
+          ? { tipo: "ok", texto: "✅ Registro guardado correctamente." }
+          : expediente.estado === "sin_conexion"
+            ? { tipo: "error", texto: "⚠️ Sin conexión: el expediente de los estudiantes no se ha actualizado. Pulsa «Guardar» cuando vuelva la conexión." }
+            : { tipo: "error", texto: `⚠️ Registro guardado en la nube, pero no se actualizó el expediente de ${expediente.pendientes.length} estudiante(s). Pulsa «Guardar» de nuevo para reintentar.` };
     } catch (error) {
-      setEstadoNube({ estado: "error", mensaje: error?.message || "error desconocido" });
-      setMensajeGuardado({ tipo: "error", texto: `❌ No se guardó en la nube: ${error?.message || "error desconocido"}. Quedó en este equipo; intenta de nuevo.` });
+      // E2: el detalle técnico solo en consola; al docente, la acción.
+      console.error("[Registro] No se guardó en la nube:", error);
+      setEstadoNube({ estado: "error", mensaje: "revisa la conexión" });
+      mensajeFinal = { tipo: "error", texto: "❌ No se guardó en la nube. Quedó en este equipo; revisa la conexión y pulsa «Guardar» de nuevo." };
     } finally {
       setGuardando(false);
-      setTimeout(() => setMensajeGuardado(null), 4000);
+      setMensajeGuardado(mensajeFinal);
+      // E2: solo el éxito desaparece solo; los errores se quedan hasta cerrarlos.
+      // La comparación evita que el temporizador de un guardado anterior borre un error nuevo.
+      if (mensajeFinal?.tipo === "ok") {
+        setTimeout(() => setMensajeGuardado((actual) => (actual === mensajeFinal ? null : actual)), 4000);
+      }
     }
   };
 
@@ -1394,6 +1406,10 @@ function RegistroPage({
           {mensajeGuardado && (
             <div className={`registro-msg-guardado ${mensajeGuardado.tipo}`}>
               {mensajeGuardado.texto}
+              {mensajeGuardado.tipo === "error" && (
+                <button type="button" className="registro-msg-cerrar" aria-label="Cerrar aviso"
+                  onClick={() => setMensajeGuardado(null)}>×</button>
+              )}
             </div>
           )}
         </div>
@@ -1469,7 +1485,7 @@ function RegistroPage({
 
       {/* F7 — de dónde sale la C.F.: notas por indicador → competencia de la malla × período */}
       {(tabActiva === "Resumen" || tabActiva === "Calificaciones") && (() => {
-        const desactualizadas = Object.values(notasBloques).reduce((n, notas) => n + (notas?.competencias || [])
+        const desactualizadas = Object.values(notasVista).reduce((n, notas) => n + (notas?.competencias || [])
           .reduce((m, comp) => m + (comp?.periodos || []).filter((per) => per?.desactualizado).length, 0), 0);
         const caja = { margin: "0 0 12px", padding: "10px 16px", borderRadius: 10, fontSize: 13 };
         if (mallaCompetencias.estado === "cargando") return null;
@@ -1486,10 +1502,10 @@ function RegistroPage({
             {registroColumnas.motivo && <div style={{ fontWeight: 700, color: "#b91c1c" }}>Las competencias no se pudieron unir en los bloques del registro: {registroColumnas.motivo}.</div>}
             {resultadosCurso.error && <div style={{ color: "#b91c1c", fontWeight: 700 }}>No se pudieron leer los resultados ({resultadosCurso.error}): la C.F. no se recalculó.</div>}
             {desactualizadas > 0 && <div style={{ fontWeight: 700, color: "#b45309" }}>{desactualizadas} celda{desactualizadas === 1 ? "" : "s"} con nota a mano distinta del cálculo.</div>}
-            {avisoCF?.sinCompetencia?.length > 0 && <div style={{ fontWeight: 700, color: "#b91c1c" }}>Indicadores que no están en la malla (no cuentan): {avisoCF.sinCompetencia.join(", ")}.</div>}
-            {avisoCF?.sinPeriodo > 0 && <div style={{ fontWeight: 700, color: "#b91c1c" }}>{avisoCF.sinPeriodo} resultado{avisoCF.sinPeriodo === 1 ? "" : "s"} sin fecha dentro del calendario escolar (no cuentan).</div>}
+            {calculoCF?.sinCompetencia?.length > 0 && <div style={{ fontWeight: 700, color: "#b91c1c" }}>Indicadores que no están en la malla (no cuentan): {calculoCF.sinCompetencia.join(", ")}.</div>}
+            {calculoCF?.sinPeriodo > 0 && <div style={{ fontWeight: 700, color: "#b91c1c" }}>{calculoCF.sinPeriodo} resultado{calculoCF.sinPeriodo === 1 ? "" : "s"} sin fecha dentro del calendario escolar (no cuentan).</div>}
             <div style={{ marginTop: 6 }}>
-              <button type="button" className="mini-btn" onClick={recalcularCFDesdeIndicadores} disabled={Boolean(resultadosCurso.error)}>
+              <button type="button" className="mini-btn" onClick={recalcularCFDesdeIndicadores} disabled={!calculoCF}>
                 Recalcular desde los indicadores
               </button>
               {avisoCF && <span style={{ marginLeft: 8, color: "#6b7280" }}>Calculado a las {avisoCF.fecha}</span>}
@@ -2132,6 +2148,7 @@ function RegistroPage({
                                     type="number"
                                     min="0"
                                     max={aspecto.puntajeMaximo || 0}
+                                    step="any"
                                     value={nota?.valorObtenido ?? ""}
                                     placeholder="Pendiente"
                                     onChange={(e) => actualizarNotaAspecto(estudiante, aspecto, e.target.value)}
@@ -2141,7 +2158,7 @@ function RegistroPage({
                                 {/* Origen de la nota (hilo pedagógico) */}
                                 {nota?.desactualizado ? (
                                   <small style={{ display: "block", color: "#b45309", fontWeight: 700 }}>
-                                    ⚠️ Nuevo cálculo: {nota.valorCalculado}
+                                    ⚠️ Nuevo cálculo: {dosDecimales(nota.valorCalculado)}
                                     <button
                                       type="button"
                                       className="mini-btn"
@@ -2154,7 +2171,7 @@ function RegistroPage({
                                   </small>
                                 ) : nota?.ajusteManual ? (
                                   <small style={{ display: "block", color: "#6d28d9" }} title={nota.motivoAjuste || "Ajuste manual"}>
-                                    ✏️ Editada{nota.valorCalculado !== undefined && nota.valorCalculado !== null ? ` (auto: ${nota.valorCalculado})` : ""}
+                                    ✏️ Editada{nota.valorCalculado !== undefined && nota.valorCalculado !== null ? ` (auto: ${dosDecimales(nota.valorCalculado)})` : ""}
                                   </small>
                                 ) : nota?.origen === "instrumento" ? (
                                   <small style={{ display: "block", color: "#047857" }}>
@@ -2417,10 +2434,16 @@ function RegistroPage({
             const ceExtra  = Number(notas.ceExtraordinaria) || 0;
             const cfDisplay = cf >= 70 ? cf : ccf >= 70 ? ccf : cexf >= 70 ? cexf : cf || 0;
             const ceDisplay = cf >= 70 ? 0  : ccf >= 70 ? ceComp : cexf >= 70 ? ceExtra : 0;
-            const p50cf    = cf > 0     ? Math.round(cf * 0.5)      : 0;
-            const p50cec   = ceComp > 0 ? Math.round(ceComp * 0.5)  : 0;
-            const p30cf    = cf > 0     ? Math.round(cf * 0.3)      : 0;
-            const p70ceex  = ceExtra > 0 ? Math.round(ceExtra * 0.7) : 0;
+            // La completiva no aplica si aprobó directo (C.F. ≥ 70): su columna va
+            // entera en «—», como la extraordinaria
+            const compAplica = completivaAplica({ cf });
+            const p50cf    = compAplica && cf > 0     ? Math.round(cf * 0.5)      : 0;
+            const p50cec   = compAplica && ceComp > 0 ? Math.round(ceComp * 0.5)  : 0;
+            // La extraordinaria no aplica si aprobó (C.F. o completiva ≥ 70) ni con
+            // la completiva pendiente: toda su columna va en «—», como la C.C.F.
+            const extraAplica = extraordinariaAplica({ cf, ccf, cexf });
+            const p30cf    = extraAplica && cf > 0      ? Math.round(cf * 0.3)      : 0;
+            const p70ceex  = extraAplica && ceExtra > 0 ? Math.round(ceExtra * 0.7) : 0;
             const estadoKey = situacion.toLowerCase().replace(/\s/g, "-");
 
             return (
@@ -2483,7 +2506,7 @@ function RegistroPage({
                 </td>
                 <td className="rg-td rg-td-completiva">{p50cec > 0 ? p50cec : "—"}</td>
                 <td className="rg-td rg-td-completiva rg-td-cf-cell">
-                  <strong className={ccf >= 70 ? "nota-ok" : ccf > 0 ? "nota-riesgo" : ""}>{ccf > 0 ? ccf : "—"}</strong>
+                  <strong className={compAplica && ccf >= 70 ? "nota-ok" : compAplica && ccf > 0 ? "nota-riesgo" : ""}>{compAplica && ccf > 0 ? ccf : "—"}</strong>
                 </td>
 
                 <td className="rg-td rg-td-extra">{p30cf > 0 ? p30cf : "—"}</td>
@@ -2496,7 +2519,7 @@ function RegistroPage({
                 </td>
                 <td className="rg-td rg-td-extra">{p70ceex > 0 ? p70ceex : "—"}</td>
                 <td className="rg-td rg-td-extra rg-td-cf-cell">
-                  <strong className={cexf >= 70 ? "nota-ok" : cexf > 0 ? "nota-riesgo" : ""}>{cexf > 0 ? cexf : "—"}</strong>
+                  <strong className={extraAplica && cexf >= 70 ? "nota-ok" : extraAplica && cexf > 0 ? "nota-riesgo" : ""}>{extraAplica && cexf > 0 ? cexf : "—"}</strong>
                 </td>
 
                 <td className="rg-td rg-td-especial">{cfDisplay > 0 ? cfDisplay : "—"}</td>
