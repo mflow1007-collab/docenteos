@@ -1,6 +1,7 @@
 import { doc, getDoc, runTransaction, serverTimestamp } from 'firebase/firestore';
 import { auth, db } from '../firebase.js';
 import { conTiempoLimite } from '../utils/vigilarEscritura.js';
+import { MINIMO_APROBATORIO, calcularResumenEstudiante, normalizarNotasCompetencias } from '../utils/resumenCalificaciones.js';
 
 // E2d: topes únicos del expediente, compartidos por los dos escritores
 // (este servicio y nucleoPedagogicoService). Antes el timeline se recortaba a
@@ -13,24 +14,13 @@ export function estudianteDocId(cursoId, estId) {
   return `${cursoId}_${estId}`;
 }
 
-// ─── Calcula promedio final a partir de las notas del Registro ────────────────
+// ─── Promedio = la C.F. oficial del Registro (punto único de cálculo) ──────────
+// Recibe las notas tal como las ve el Registro (bloques). Antes había aquí una
+// copia de la regla que redondeaba la C.F. a 1 decimal en vez de a entero.
 function calcularPromedioDesdeNotas(notas) {
-  if (!notas?.competencias) return null;
-  const compAvgs = notas.competencias.map((comp) => {
-    const finals = comp.periodos.map((per) => {
-      const p = Number(per.p) || 0;
-      const rp = Number(per.rp) || 0;
-      return p >= 70 ? p : rp > 0 ? rp : p;
-    });
-    const validos = finals.filter((v) => v > 0);
-    return validos.length
-      ? Math.round((validos.reduce((a, b) => a + b, 0) / validos.length) * 10) / 10
-      : 0;
-  });
-  const cfValidos = compAvgs.filter((v) => v > 0);
-  return cfValidos.length
-    ? Math.round((cfValidos.reduce((a, b) => a + b, 0) / cfValidos.length) * 10) / 10
-    : null;
+  if (!notas?.competencias?.length) return null;
+  const { cf } = calcularResumenEstudiante(normalizarNotasCompetencias(notas, notas.competencias.length));
+  return cf > 0 ? cf : null;
 }
 
 // ─── Calcula % de asistencia de un estudiante ─────────────────────────────────
@@ -64,7 +54,7 @@ function buildEvaluaciones(notas, area) {
           actividad: `Período ${pi + 1} — Competencia ${ci + 1}`,
           area,
           calificacion: `${p}%`,
-          estado: p >= 70 ? 'Aprobado' : 'En riesgo',
+          estado: p >= MINIMO_APROBATORIO ? 'Aprobado' : 'En riesgo',
           observacion: rp > 0 ? `Recuperación: ${rp}%` : '',
         });
       }

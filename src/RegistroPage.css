@@ -1068,6 +1068,8 @@
 }
 .rg-input-rp { border-color: #fbbf24; background: #fefce8; }
 .rg-input-rp:focus { border-color: #d97706; box-shadow: 0 0 0 2px rgba(217,119,6,.2); background: #fef9c3; }
+.rg-input-rp-error, .rg-input-rp-error:focus { border-color: #dc2626; background: #fef2f2; }
+.rg-rp-aviso { display: block; font-size: 10px; font-weight: 700; color: #b91c1c; line-height: 1.2; }
 .rg-input-extra { width: 42px; border-color: #a78bfa; background: #f5f3ff; }
 .rg-input-extra:focus { border-color: #7c3aed; box-shadow: 0 0 0 2px rgba(124,58,237,.2); }
 .rg-na { color: #9ca3af; font-size: .85rem; }
@@ -1096,6 +1098,7 @@
   color: #374151;
 }
 .rg-leyenda span { white-space: nowrap; }
+.rg-leyenda .rg-leyenda-rp { white-space: normal; flex-basis: 100%; }
 
 /* ══════════════════════════════════════════════════
    ASISTENCIA — MESES

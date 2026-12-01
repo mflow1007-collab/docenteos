@@ -29,7 +29,7 @@ import { esRegistroAnecdotico } from "../utils/registroAnecdotico.js";
 import { escHtml } from "../utils/html.js";
 import { revisarListaEstudiantes } from "../utils/listaEstudiantes.js";
 import AvisoListaEstudiantes from "../components/AvisoListaEstudiantes.jsx";
-import { calcularResumenEstudiante, celdasDesdeIndicadores, completivaAplica, extraordinariaAplica, normalizarNotasCompetencias } from "../utils/resumenCalificaciones.js";
+import { MINIMO_APROBATORIO, calcularResumenEstudiante, celdasDesdeIndicadores, completivaAplica, extraordinariaAplica, mostrarDecimales, mostrarPeriodo, normalizarNotasCompetencias, notaFinalPeriodo } from "../utils/resumenCalificaciones.js";
 import { columnasDelRegistro } from "../utils/bloquesCompetencia.js";
 import { aceptarCalculo, editarCelda, notasCalculadas, vistaEnColumnas } from "../utils/registroVista.js";
 import { depurarDatosLegado, idEstudiante, idsAmbiguosEstudiante, idsLegadoEstudiante } from "../utils/idEstudiante.js";
@@ -42,6 +42,16 @@ import "../RegistroPage.css";
 
 const DIAS = ["L", "M", "I", "J", "V"];
 const ESTADOS_ASISTENCIA = ["", "P", "A", "T", "E"];
+
+// Qué va en la casilla RP (Art. 48 Párrafo I, Secundaria). Se escribe la nota
+// final del período tras la recuperación, nunca solo los puntos sueltos.
+const TEXTO_RP = "Recuperación (solo si P < 70): escribe la nota final del período = P + lo obtenido en la recuperación. No escribas solo los puntos de la recuperación.";
+// RP < P casi siempre es un error de captura (se escribieron solo los puntos)
+const rpMenorQueP = (celda) => {
+  const rp = celda?.rp;
+  if (rp === "" || rp === null || rp === undefined || !Number.isFinite(Number(rp))) return false;
+  return Number(rp) < (Number(celda?.p) || 0);
+};
 const SEMANAS_ASISTENCIA = 6;
 
 const MESES_ESCOLAR = [
@@ -192,7 +202,7 @@ function promedio(nums) {
 }
 
 function clasificarEstado(valor) {
-  if (valor >= 70) return "Aprobado";
+  if (valor >= MINIMO_APROBATORIO) return "Aprobado";
   if (valor >= 60) return "En recuperación";
   return "Reprobado";
 }
@@ -738,8 +748,8 @@ function RegistroPage({
       ? Math.round(cfs.reduce((a, b) => a + b, 0) / cfs.length)
       : 0;
 
-    const aprobados      = cfs.filter((cf) => cf >= 70).length;
-    const enRiesgo       = cfs.filter((cf) => cf > 0 && cf < 70).length;
+    const aprobados      = cfs.filter((cf) => cf >= MINIMO_APROBATORIO).length;
+    const enRiesgo       = cfs.filter((cf) => cf > 0 && cf < MINIMO_APROBATORIO).length;
     const conNotas       = cfs.length;
 
     return {
@@ -988,7 +998,7 @@ function RegistroPage({
         }
 
         const competenciasDebiles = r.compAvgs
-          .map((avg, ci) => avg > 0 && avg < 70 ? codigosComp[ci] || `C${ci + 1}` : null)
+          .map((avg, ci) => avg > 0 && avg < MINIMO_APROBATORIO ? codigosComp[ci] || `C${ci + 1}` : null)
           .filter(Boolean);
 
         return {
@@ -1000,7 +1010,7 @@ function RegistroPage({
           observacion: observaciones[est.id] || null,
         };
       })
-      .filter((e) => e !== null && e.cf < 70);
+      .filter((e) => e !== null && e.cf < MINIMO_APROBATORIO);
 
     const ctx = await buildAIContext("sugerir_apoyo", {
       area,
@@ -1154,11 +1164,11 @@ function RegistroPage({
       const notas = getNotasEstudiante(est.id);
       const { compAvgs, cfExacto, situacion } = calcularResumenEstudiante(notas);
       const celdas = notas.competencias.flatMap((comp) =>
-        comp.periodos.flatMap((per) => [per.p ?? "", per.rp ?? ""])
+        comp.periodos.flatMap((per) => [mostrarPeriodo(per.p ?? ""), per.rp ?? ""])
       );
       rows.push([
         idx + 1, est.nombre, ...celdas,
-        ...compAvgs.map((a) => (a > 0 ? a.toFixed(1) : "")),
+        ...compAvgs.map((a) => (a > 0 ? mostrarDecimales(a) : "")),
         cfExacto > 0 ? cfExacto.toFixed(2) : "",
         situacion === "—" ? "" : situacion,
       ]);
@@ -1256,16 +1266,16 @@ function RegistroPage({
         comp.periodos.flatMap((per) => {
           const pVal = Number(per.p) || 0;
           return [
-            `<td class="tc c${ci + 1}">${per.p || ""}</td>`,
-            `<td class="tc rp-cell c${ci + 1}">${pVal >= 70 ? "✓" : (per.rp || "")}</td>`,
+            `<td class="tc c${ci + 1}">${mostrarPeriodo(per.p)}</td>`,
+            `<td class="tc rp-cell c${ci + 1}">${pVal >= MINIMO_APROBATORIO ? "✓" : (per.rp || "")}</td>`,
           ];
         })
       ).join("");
       const avgCells = compAvgs
-        .map((a, ci) => `<td class="tc p${ci + 1}avg">${a > 0 ? a.toFixed(1) : "—"}</td>`)
+        .map((a, ci) => `<td class="tc p${ci + 1}avg">${a > 0 ? mostrarDecimales(a) : "—"}</td>`)
         .join("");
       const cfHTML = cfExacto > 0
-        ? `<span class="cf-d">${cfExacto.toFixed(2)}</span><span class="cf-e ${cf >= 70 ? "ok" : "risk"}">${cf}</span>`
+        ? `<span class="cf-d">${cfExacto.toFixed(2)}</span><span class="cf-e ${cf >= MINIMO_APROBATORIO ? "ok" : "risk"}">${cf}</span>`
         : "—";
       const est2 = situacion === "—" ? "" : situacion;
       const eClass = situacion === "Aprobado" ? "ok" : situacion === "—" ? "" : "risk";
@@ -1636,15 +1646,15 @@ function RegistroPage({
                         </td>
                       )}
                       {r.compAvgs.map((avg, ci) => (
-                        <td key={ci} className={avg >= 70 ? "rs-nota-ok" : avg > 0 ? "rs-nota-risk" : ""}>
-                          {avg > 0 ? avg.toFixed(1) : "—"}
+                        <td key={ci} className={avg >= MINIMO_APROBATORIO ? "rs-nota-ok" : avg > 0 ? "rs-nota-risk" : ""}>
+                          {avg > 0 ? mostrarDecimales(avg) : "—"}
                         </td>
                       ))}
                       <td className="rs-cf-cell">
                         {r.cfExacto > 0 ? (
                           <span className="rg-cf-formula">
                             <span className="rg-cf-decimal">{r.cfExacto.toFixed(2)}</span>
-                            <span className={`rg-cf-entero ${r.cf >= 70 ? "nota-ok" : "nota-riesgo"}`}>{r.cf}</span>
+                            <span className={`rg-cf-entero ${r.cf >= MINIMO_APROBATORIO ? "nota-ok" : "nota-riesgo"}`}>{r.cf}</span>
                           </span>
                         ) : "—"}
                       </td>
@@ -1822,18 +1832,13 @@ function RegistroPage({
                       const notas = getNotasEstudiante(est.id);
                       const per = notas.competencias[ci]?.periodos[pi];
                       if (!per) return 0;
-                      const p  = Number(per.p)  || 0;
-                      const rp = Number(per.rp) || 0;
-                      return p >= 70 ? p : rp > 0 ? rp : p;
+                      return notaFinalPeriodo(per);
                     }).filter((v) => v > 0);
-                    return vals.length
-                      ? Math.round((vals.reduce((a, b) => a + b, 0) / vals.length) * 10) / 10
-                      : null;
+                    return vals.length ? vals.reduce((a, b) => a + b, 0) / vals.length : null;
                   });
                   const pcValidos = promsPorPeriodo.filter((v) => v !== null);
-                  const pcProm = pcValidos.length
-                    ? Math.round((pcValidos.reduce((a, b) => a + b, 0) / pcValidos.length) * 10) / 10
-                    : null;
+                  // Se calcula con los promedios exactos; solo se muestra con 1 decimal
+                  const pcProm = pcValidos.length ? pcValidos.reduce((a, b) => a + b, 0) / pcValidos.length : null;
                   return (
                     <tr key={ci}>
                       <td className="rs-comp-label">
@@ -1841,11 +1846,11 @@ function RegistroPage({
                         {codigo}
                       </td>
                       {promsPorPeriodo.map((v, pi) => (
-                        <td key={pi} className={v !== null ? (v >= 70 ? "rs-nota-ok" : "rs-nota-risk") : ""}>
+                        <td key={pi} className={v !== null ? (v >= MINIMO_APROBATORIO ? "rs-nota-ok" : "rs-nota-risk") : ""}>
                           {v !== null ? v.toFixed(1) : "—"}
                         </td>
                       ))}
-                      <td className={`rs-cf-cell ${pcProm !== null ? (pcProm >= 70 ? "rs-nota-ok" : "rs-nota-risk") : ""}`}>
+                      <td className={`rs-cf-cell ${pcProm !== null ? (pcProm >= MINIMO_APROBATORIO ? "rs-nota-ok" : "rs-nota-risk") : ""}`}>
                         <strong>{pcProm !== null ? pcProm.toFixed(1) : "—"}</strong>
                       </td>
                     </tr>
@@ -1871,7 +1876,7 @@ function RegistroPage({
         const completiva = conNotas.filter((f) => f.situacion === "Completiva");
         const extraord   = conNotas.filter((f) => f.situacion === "Extraordinaria");
         const reprobados = conNotas.filter((f) => f.reprobado);
-        const enRiesgo   = conNotas.filter((f) => f.cf > 0 && f.cf < 70 && f.situacion !== "Completiva" && f.situacion !== "Extraordinaria");
+        const enRiesgo   = conNotas.filter((f) => f.cf > 0 && f.cf < MINIMO_APROBATORIO && f.situacion !== "Completiva" && f.situacion !== "Extraordinaria");
 
         return (
           <section className="registro-panel">
@@ -2181,7 +2186,7 @@ function RegistroPage({
                               </td>
                             );
                           })}
-                          <td className={total.porcentaje >= 70 ? "rs-nota-ok" : total.porcentaje > 0 ? "rs-nota-risk" : ""}>
+                          <td className={total.porcentaje >= MINIMO_APROBATORIO ? "rs-nota-ok" : total.porcentaje > 0 ? "rs-nota-risk" : ""}>
                             <strong>{total.totalObtenido}/{total.totalMaximo}</strong>
                             <br />
                             <small>{total.pendientes > 0 ? `${total.pendientes} pendiente(s)` : `${total.porcentaje}%`}</small>
@@ -2305,7 +2310,7 @@ function RegistroPage({
                               </td>
                             );
                           })}
-                          <td className={estudiante.porcentaje >= 70 ? "rs-nota-ok" : estudiante.porcentaje > 0 ? "rs-nota-risk" : ""}>
+                          <td className={estudiante.porcentaje >= MINIMO_APROBATORIO ? "rs-nota-ok" : estudiante.porcentaje > 0 ? "rs-nota-risk" : ""}>
                             <strong>{estudiante.totalObtenido || 0}/{estudiante.totalMaximo || evaluacion.valorTotal || 0}</strong>
                             <br />
                             <small>{estudiante.porcentaje || 0}%</small>
@@ -2361,7 +2366,7 @@ function RegistroPage({
             marginLeft: 'auto', fontSize: 12, color: '#475569',
           }}>
             Promedio: <strong style={{
-              color: resumen.promedioCompetencias >= 70 ? '#16a34a' : '#dc2626',
+              color: resumen.promedioCompetencias >= MINIMO_APROBATORIO ? '#16a34a' : '#dc2626',
             }}>{resumen.promedioCompetencias}</strong>
           </div>
         )}
@@ -2427,23 +2432,24 @@ function RegistroPage({
         <tbody>
           {estudiantes.map((est, rowIdx) => {
             const notas = getNotasEstudiante(est.id);
-            const { compAvgs, cfExacto, cf, ccf, cexf, necesitaComp, necesitaExtra, situacion, aprobado, reprobado } =
+            const { compAvgs, cfExacto, cf, ccf, cexf, partes, necesitaComp, necesitaExtra, situacion, aprobado, reprobado } =
               calcularResumenEstudiante(notas);
 
             const ceComp   = Number(notas.ceCompletiva)     || 0;
             const ceExtra  = Number(notas.ceExtraordinaria) || 0;
-            const cfDisplay = cf >= 70 ? cf : ccf >= 70 ? ccf : cexf >= 70 ? cexf : cf || 0;
-            const ceDisplay = cf >= 70 ? 0  : ccf >= 70 ? ceComp : cexf >= 70 ? ceExtra : 0;
+            const cfDisplay = cf >= MINIMO_APROBATORIO ? cf : ccf >= MINIMO_APROBATORIO ? ccf : cexf >= MINIMO_APROBATORIO ? cexf : cf || 0;
+            const ceDisplay = cf >= MINIMO_APROBATORIO ? 0  : ccf >= MINIMO_APROBATORIO ? ceComp : cexf >= MINIMO_APROBATORIO ? ceExtra : 0;
             // La completiva no aplica si aprobó directo (C.F. ≥ 70): su columna va
             // entera en «—», como la extraordinaria
             const compAplica = completivaAplica({ cf });
-            const p50cf    = compAplica && cf > 0     ? Math.round(cf * 0.5)      : 0;
-            const p50cec   = compAplica && ceComp > 0 ? Math.round(ceComp * 0.5)  : 0;
+            // Partes EXACTAS (Art. 51-52): se suman y se redondea una sola vez en la C.C.F. / C.EX.F.
+            const p50cf    = compAplica && cf > 0     ? partes.completivaCF      : 0;
+            const p50cec   = compAplica && ceComp > 0 ? partes.completivaExamen  : 0;
             // La extraordinaria no aplica si aprobó (C.F. o completiva ≥ 70) ni con
             // la completiva pendiente: toda su columna va en «—», como la C.C.F.
             const extraAplica = extraordinariaAplica({ cf, ccf, cexf });
-            const p30cf    = extraAplica && cf > 0      ? Math.round(cf * 0.3)      : 0;
-            const p70ceex  = extraAplica && ceExtra > 0 ? Math.round(ceExtra * 0.7) : 0;
+            const p30cf    = extraAplica && cf > 0      ? partes.extraordinariaCF      : 0;
+            const p70ceex  = extraAplica && ceExtra > 0 ? partes.extraordinariaExamen : 0;
             const estadoKey = situacion.toLowerCase().replace(/\s/g, "-");
 
             return (
@@ -2454,26 +2460,35 @@ function RegistroPage({
                 {notas.competencias.flatMap((comp, ci) =>
                   comp.periodos.flatMap((per, pi) => {
                     const pVal = Number(per.p) || 0;
-                    const rpOk = pVal >= 70;
+                    const rpOk = pVal >= MINIMO_APROBATORIO;
                     return [
                       <td key={`${est.id}-c${ci}p${pi}-p`} className={`rg-td rg-td-nota rg-comp-bg-${ci+1}`}>
-                        <input type="number" min="0" max="100" value={per.p}
+                        <input type="number" min="0" max="100" value={mostrarPeriodo(per.p)}
                           onChange={(e) => actualizarNotaEstudiante(est.id, ci, pi, "p", e.target.value)}
                           className="rg-input-nota" />
                         {per.desactualizado && per.valorCalculado !== null && per.valorCalculado !== undefined && (
                           <button type="button" onClick={() => aceptarCalculoCelda(est.id, ci, pi)}
-                            title={`Nota a mano: ${per.p}. Desde los indicadores: ${per.valorCalculado}. Clic para usar el cálculo.`}
+                            title={`Nota a mano: ${mostrarPeriodo(per.p)}. Desde los indicadores: ${mostrarPeriodo(per.valorCalculado)}. Clic para usar el cálculo.`}
                             style={{ display: "block", margin: "2px auto 0", padding: "0 4px", fontSize: 10, fontWeight: 700, color: "#b45309", background: "#fffbeb", border: "1px solid #fcd34d", borderRadius: 4, cursor: "pointer" }}>
-                            ⚠️ {per.valorCalculado}
+                            ⚠️ {mostrarPeriodo(per.valorCalculado)}
                           </button>
                         )}
                       </td>,
                       <td key={`${est.id}-c${ci}p${pi}-rp`} className={`rg-td rg-td-nota ${rpOk ? "rg-td-rp-ok" : "rg-td-rp-pend"} rg-comp-bg-${ci+1}`}>
                         {rpOk
                           ? <span className="rg-rp-ok">✓</span>
-                          : <input type="number" min="0" max="100" value={per.rp}
-                              onChange={(e) => actualizarNotaEstudiante(est.id, ci, pi, "rp", e.target.value)}
-                              className="rg-input-nota rg-input-rp" />
+                          : <>
+                              <input type="number" min="0" max="100" value={per.rp}
+                                onChange={(e) => actualizarNotaEstudiante(est.id, ci, pi, "rp", e.target.value)}
+                                title={TEXTO_RP}
+                                aria-invalid={rpMenorQueP(per) || undefined}
+                                className={`rg-input-nota rg-input-rp${rpMenorQueP(per) ? " rg-input-rp-error" : ""}`} />
+                              {rpMenorQueP(per) && (
+                                <small className="rg-rp-aviso" role="alert" title={`RP ${per.rp} es menor que P ${mostrarPeriodo(per.p)}. En la RP va P + lo obtenido en la recuperación: no puede ser menor que P.`}>
+                                  RP &lt; P
+                                </small>
+                              )}
+                            </>
                         }
                       </td>,
                     ];
@@ -2482,8 +2497,8 @@ function RegistroPage({
 
                 {compAvgs.map((avg, ci) => (
                   <td key={`avg-${ci}`} className="rg-td rg-td-prom">
-                    <strong className={avg >= 70 ? "nota-ok" : avg > 0 ? "nota-riesgo" : ""}>
-                      {avg > 0 ? avg.toFixed(1) : "—"}
+                    <strong className={avg >= MINIMO_APROBATORIO ? "nota-ok" : avg > 0 ? "nota-riesgo" : ""}>
+                      {avg > 0 ? mostrarDecimales(avg) : "—"}
                     </strong>
                   </td>
                 ))}
@@ -2491,12 +2506,12 @@ function RegistroPage({
                   {cfExacto > 0 ? (
                     <span className="rg-cf-formula">
                       <span className="rg-cf-decimal">{cfExacto.toFixed(2)}</span>
-                      <span className={`rg-cf-entero ${cf >= 70 ? "nota-ok" : "nota-riesgo"}`}>{cf}</span>
+                      <span className={`rg-cf-entero ${cf >= MINIMO_APROBATORIO ? "nota-ok" : "nota-riesgo"}`}>{cf}</span>
                     </span>
                   ) : "—"}
                 </td>
 
-                <td className="rg-td rg-td-completiva">{p50cf > 0 ? p50cf : "—"}</td>
+                <td className="rg-td rg-td-completiva">{p50cf > 0 ? mostrarDecimales(p50cf) : "—"}</td>
                 <td className="rg-td rg-td-completiva">
                   {necesitaComp
                     ? <input type="number" min="0" max="100" value={notas.ceCompletiva}
@@ -2504,12 +2519,12 @@ function RegistroPage({
                         className="rg-input-nota rg-input-extra" placeholder="—" />
                     : <span className="rg-na">—</span>}
                 </td>
-                <td className="rg-td rg-td-completiva">{p50cec > 0 ? p50cec : "—"}</td>
+                <td className="rg-td rg-td-completiva">{p50cec > 0 ? mostrarDecimales(p50cec) : "—"}</td>
                 <td className="rg-td rg-td-completiva rg-td-cf-cell">
-                  <strong className={compAplica && ccf >= 70 ? "nota-ok" : compAplica && ccf > 0 ? "nota-riesgo" : ""}>{compAplica && ccf > 0 ? ccf : "—"}</strong>
+                  <strong className={compAplica && ccf >= MINIMO_APROBATORIO ? "nota-ok" : compAplica && ccf > 0 ? "nota-riesgo" : ""}>{compAplica && ccf > 0 ? ccf : "—"}</strong>
                 </td>
 
-                <td className="rg-td rg-td-extra">{p30cf > 0 ? p30cf : "—"}</td>
+                <td className="rg-td rg-td-extra">{p30cf > 0 ? mostrarDecimales(p30cf) : "—"}</td>
                 <td className="rg-td rg-td-extra">
                   {necesitaExtra
                     ? <input type="number" min="0" max="100" value={notas.ceExtraordinaria}
@@ -2517,9 +2532,9 @@ function RegistroPage({
                         className="rg-input-nota rg-input-extra" placeholder="—" />
                     : <span className="rg-na">—</span>}
                 </td>
-                <td className="rg-td rg-td-extra">{p70ceex > 0 ? p70ceex : "—"}</td>
+                <td className="rg-td rg-td-extra">{p70ceex > 0 ? mostrarDecimales(p70ceex) : "—"}</td>
                 <td className="rg-td rg-td-extra rg-td-cf-cell">
-                  <strong className={extraAplica && cexf >= 70 ? "nota-ok" : extraAplica && cexf > 0 ? "nota-riesgo" : ""}>{extraAplica && cexf > 0 ? cexf : "—"}</strong>
+                  <strong className={extraAplica && cexf >= MINIMO_APROBATORIO ? "nota-ok" : extraAplica && cexf > 0 ? "nota-riesgo" : ""}>{extraAplica && cexf > 0 ? cexf : "—"}</strong>
                 </td>
 
                 <td className="rg-td rg-td-especial">{cfDisplay > 0 ? cfDisplay : "—"}</td>
@@ -2540,7 +2555,7 @@ function RegistroPage({
                   const n = getNotasEstudiante(est.id);
                   const pv = Number(n.competencias[ci]?.periodos[pi]?.p) || 0;
                   const rv = Number(n.competencias[ci]?.periodos[pi]?.rp) || 0;
-                  return pv < 70 && rv > 0 ? [rv] : [];
+                  return pv < MINIMO_APROBATORIO && rv > 0 ? [rv] : [];
                 });
                 return {
                   p:  pVals.length  ? Math.round(pVals.reduce((a,b)=>a+b,0)/pVals.length)   : 0,
@@ -2550,7 +2565,7 @@ function RegistroPage({
             );
             const mediaAvg = codigosComp.map((_, ci) => {
               const vals = estudiantes.map(est => calcularResumenEstudiante(getNotasEstudiante(est.id)).compAvgs[ci]).filter(v => v > 0);
-              return vals.length ? Math.round(vals.reduce((a,b)=>a+b,0)/vals.length*10)/10 : 0;
+              return vals.length ? vals.reduce((a,b)=>a+b,0)/vals.length : 0;
             });
             const mediaCF = (() => {
               const vals = estudiantes.map(est => calcularResumenEstudiante(getNotasEstudiante(est.id)).cf).filter(v => v > 0);
@@ -2568,11 +2583,11 @@ function RegistroPage({
                 )}
                 {mediaAvg.map((avg, ci) => (
                   <td key={`ma-${ci}`} className="rg-td rg-td-prom">
-                    <strong className={avg >= 70 ? "nota-ok" : avg > 0 ? "nota-riesgo" : ""}>{avg > 0 ? avg.toFixed(1) : "—"}</strong>
+                    <strong className={avg >= MINIMO_APROBATORIO ? "nota-ok" : avg > 0 ? "nota-riesgo" : ""}>{avg > 0 ? mostrarDecimales(avg) : "—"}</strong>
                   </td>
                 ))}
                 <td className="rg-td rg-td-cf-cell">
-                  {mediaCF > 0 ? <span className="rg-cf-formula"><span className={`rg-cf-entero ${mediaCF >= 70 ? "nota-ok" : "nota-riesgo"}`}>{mediaCF}</span></span> : "—"}
+                  {mediaCF > 0 ? <span className="rg-cf-formula"><span className={`rg-cf-entero ${mediaCF >= MINIMO_APROBATORIO ? "nota-ok" : "nota-riesgo"}`}>{mediaCF}</span></span> : "—"}
                 </td>
                 {Array.from({ length: 13 }, (_, i) => <td key={`me-${i}`} className="rg-td"> </td>)}
               </tr>
@@ -2583,7 +2598,7 @@ function RegistroPage({
     </div>
     <div className="rg-leyenda">
       <span><b>P</b> = Nota del período</span>
-      <span><b>RP</b> = Recuperación · solo si P &lt; 70</span>
+      <span className="rg-leyenda-rp"><b>RP</b> = {TEXTO_RP}</span>
       <span><b>C.F.</b> = Calificación final</span>
       <span><b>C.E.C.</b> = Examen completivo (si C.F. &lt; 70)</span>
       <span><b>C.E.EX.</b> = Examen extraordinario (si C.C.F. &lt; 70)</span>
