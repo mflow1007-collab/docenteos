@@ -796,8 +796,8 @@ function EstudianteDetallePage({ estudiante, onVolver = () => {}, initialTab = "
             <span className={"detalle-badge " + (estado.toLowerCase().includes("riesgo") ? "riesgo" : "ok")}>{estado}</span>
             <ul>
               <li>Curso: {curso}</li>
-              <li>Edad: {edad} anos</li>
-              <li>Fecha de nacimiento: {fechaNacimiento}</li>
+              <li>Edad: {edad ? `${edad} años` : "—"}</li>
+              <li>Fecha de nacimiento: {fechaNacimiento || "—"}</li>
               <li><CedulaEditable estudiante={estudiante} onGuardar={onGuardarCedula} /></li>
               <li>Madre / Tutor: {tutor}</li>
               <li>Telefono: {telefono}</li>
