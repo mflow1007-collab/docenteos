@@ -8,7 +8,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import {
   MINIMO_APROBATORIO, calcularResumenEstudiante, calificacionCompletiva, calificacionExtraordinaria,
-  calificacionFinal, finalBloque, mostrarDecimales, notaFinalPeriodo, redondearOficial,
+  calificacionFinal, celdasDesdeIndicadores, finalBloque, mostrarDecimales, mostrarPeriodo, notaFinalPeriodo, redondearOficial,
 } from "../src/utils/resumenCalificaciones.js";
 import { unirCeldas } from "../src/utils/bloquesCompetencia.js";
 
@@ -79,6 +79,21 @@ paso("ningún par C.F./examen cambia de aprobado a reprobado por redondear apart
 paso("unir dos competencias en un bloque no borra decimales (antes redondeaba a entero)", () => {
   const u = unirCeldas([{ indice: 1, celda: { p: 80, rp: "" } }, { indice: 2, celda: { p: 75, rp: "" } }]);
   assert.equal(u.p, 77.5);
+});
+
+paso("celda del período desde indicadores: se guarda 81,5 y la casilla muestra 82 (caso real de Bruno, 2do B)", () => {
+  // 30 + 29 + 29 + 25,5 + 24,75 + 24,75 = 163 de 200 → 81,5
+  const comps = [{ indicadoresLogro: [{ id: "I1" }, { id: "I2" }, { id: "I3" }] }];
+  const aspectos = ["A", "B"].flatMap((u) => [["I1", 34], ["I2", 33], ["I3", 33]].map(([ind, max]) => ({ aspectoId: `${u}_${ind}`, indicadorId: ind, puntajeMaximo: max })));
+  const valores = { A_I1: 30, A_I2: 29, A_I3: 29, B_I1: 25.5, B_I2: 24.75, B_I3: 24.75 };
+  const instrumentos = aspectos.map((a) => ({ id: `ins-${a.aspectoId}`, aspectoRegistroIds: [a.aspectoId], puntajeMaximo: a.puntajeMaximo, criterios: [{ id: "c", puntajeMaximo: a.puntajeMaximo }] }));
+  const resultados = aspectos.map((a) => ({ instrumentoId: `ins-${a.aspectoId}`, estudianteId: "e", estado: "evaluado", fechaEvaluacion: "2026-11-30", puntaje: valores[a.aspectoId], puntajeMaximo: a.puntajeMaximo }));
+  const notas = aspectos.map((a) => ({ aspectoId: a.aspectoId, estudianteId: "e", valorObtenido: valores[a.aspectoId], ajusteManual: true }));
+  const { celdas } = celdasDesdeIndicadores({ competencias: comps, aspectos, instrumentos, resultados, notas, ids: ["e"], nivel: "Secundaria" });
+  const [celda] = Object.values(celdas);
+  assert.equal(celda, 81.5);
+  assert.equal(mostrarPeriodo(celda), 82);
+  assert.equal(finalBloque([{ p: celda }, { p: 80 }]), 80.75);
 });
 
 paso("RP (Art. 48): la casilla ya trae P + recuperación y es la final del período", () => {

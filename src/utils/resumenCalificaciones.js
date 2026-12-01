@@ -101,6 +101,16 @@ export const calificacionExtraordinaria = (cf, examen) => {
   return { parteCF, parteExamen, total: redondearOficial(parteCF + parteExamen) };
 };
 
+/**
+ * Cómo se MUESTRA la nota de un período en su casilla: entera, como en el
+ * formulario del MINERD. Solo vista: el cálculo usa el valor guardado exacto.
+ */
+export const mostrarPeriodo = (valor) => {
+  if (valor === "" || valor === null || valor === undefined) return "";
+  const n = Number(valor);
+  return Number.isFinite(n) ? redondearOficial(n) : valor;
+};
+
 /** Cómo se MUESTRA un valor con decimales (bloque, C.F. exacta, partes). Solo vista: nunca se calcula desde aquí. */
 export const mostrarDecimales = (valor) => {
   const n = Number(valor);
@@ -210,7 +220,9 @@ export function celdasDesdeIndicadores({
 
   const celdas = {};
   for (const [clave, { puntos, maximo }] of suma) {
-    if (maximo > 0) celdas[clave] = Math.round((puntos / maximo) * 100);
+    // Valor EXACTO del período (p. ej. 81,5): la casilla lo muestra entero
+    // (mostrarPeriodo) pero el bloque y la C.F. se calculan con el decimal (Art. 49-50)
+    if (maximo > 0) celdas[clave] = (puntos / maximo) * 100;
   }
   return { celdas, sinCompetencia: [...sinCompetencia], sinPeriodo };
 }

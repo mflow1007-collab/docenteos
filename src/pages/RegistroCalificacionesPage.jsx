@@ -29,7 +29,7 @@ import { esRegistroAnecdotico } from "../utils/registroAnecdotico.js";
 import { escHtml } from "../utils/html.js";
 import { revisarListaEstudiantes } from "../utils/listaEstudiantes.js";
 import AvisoListaEstudiantes from "../components/AvisoListaEstudiantes.jsx";
-import { MINIMO_APROBATORIO, calcularResumenEstudiante, celdasDesdeIndicadores, completivaAplica, extraordinariaAplica, mostrarDecimales, normalizarNotasCompetencias, notaFinalPeriodo } from "../utils/resumenCalificaciones.js";
+import { MINIMO_APROBATORIO, calcularResumenEstudiante, celdasDesdeIndicadores, completivaAplica, extraordinariaAplica, mostrarDecimales, mostrarPeriodo, normalizarNotasCompetencias, notaFinalPeriodo } from "../utils/resumenCalificaciones.js";
 import { columnasDelRegistro } from "../utils/bloquesCompetencia.js";
 import { aceptarCalculo, editarCelda, notasCalculadas, vistaEnColumnas } from "../utils/registroVista.js";
 import { depurarDatosLegado, idEstudiante, idsAmbiguosEstudiante, idsLegadoEstudiante } from "../utils/idEstudiante.js";
@@ -1164,7 +1164,7 @@ function RegistroPage({
       const notas = getNotasEstudiante(est.id);
       const { compAvgs, cfExacto, situacion } = calcularResumenEstudiante(notas);
       const celdas = notas.competencias.flatMap((comp) =>
-        comp.periodos.flatMap((per) => [per.p ?? "", per.rp ?? ""])
+        comp.periodos.flatMap((per) => [mostrarPeriodo(per.p ?? ""), per.rp ?? ""])
       );
       rows.push([
         idx + 1, est.nombre, ...celdas,
@@ -1266,7 +1266,7 @@ function RegistroPage({
         comp.periodos.flatMap((per) => {
           const pVal = Number(per.p) || 0;
           return [
-            `<td class="tc c${ci + 1}">${per.p || ""}</td>`,
+            `<td class="tc c${ci + 1}">${mostrarPeriodo(per.p)}</td>`,
             `<td class="tc rp-cell c${ci + 1}">${pVal >= MINIMO_APROBATORIO ? "✓" : (per.rp || "")}</td>`,
           ];
         })
@@ -2463,14 +2463,14 @@ function RegistroPage({
                     const rpOk = pVal >= MINIMO_APROBATORIO;
                     return [
                       <td key={`${est.id}-c${ci}p${pi}-p`} className={`rg-td rg-td-nota rg-comp-bg-${ci+1}`}>
-                        <input type="number" min="0" max="100" value={per.p}
+                        <input type="number" min="0" max="100" value={mostrarPeriodo(per.p)}
                           onChange={(e) => actualizarNotaEstudiante(est.id, ci, pi, "p", e.target.value)}
                           className="rg-input-nota" />
                         {per.desactualizado && per.valorCalculado !== null && per.valorCalculado !== undefined && (
                           <button type="button" onClick={() => aceptarCalculoCelda(est.id, ci, pi)}
-                            title={`Nota a mano: ${per.p}. Desde los indicadores: ${per.valorCalculado}. Clic para usar el cálculo.`}
+                            title={`Nota a mano: ${mostrarPeriodo(per.p)}. Desde los indicadores: ${mostrarPeriodo(per.valorCalculado)}. Clic para usar el cálculo.`}
                             style={{ display: "block", margin: "2px auto 0", padding: "0 4px", fontSize: 10, fontWeight: 700, color: "#b45309", background: "#fffbeb", border: "1px solid #fcd34d", borderRadius: 4, cursor: "pointer" }}>
-                            ⚠️ {per.valorCalculado}
+                            ⚠️ {mostrarPeriodo(per.valorCalculado)}
                           </button>
                         )}
                       </td>,
@@ -2484,7 +2484,7 @@ function RegistroPage({
                                 aria-invalid={rpMenorQueP(per) || undefined}
                                 className={`rg-input-nota rg-input-rp${rpMenorQueP(per) ? " rg-input-rp-error" : ""}`} />
                               {rpMenorQueP(per) && (
-                                <small className="rg-rp-aviso" role="alert" title={`RP ${per.rp} es menor que P ${per.p}. En la RP va P + lo obtenido en la recuperación: no puede ser menor que P.`}>
+                                <small className="rg-rp-aviso" role="alert" title={`RP ${per.rp} es menor que P ${mostrarPeriodo(per.p)}. En la RP va P + lo obtenido en la recuperación: no puede ser menor que P.`}>
                                   RP &lt; P
                                 </small>
                               )}

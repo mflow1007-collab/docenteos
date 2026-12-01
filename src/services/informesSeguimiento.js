@@ -17,7 +17,7 @@ import { agregarResultadosPorIndicador, consolidarNotaAspecto, nivelLogroDesdePo
 import { ETIQUETAS_ENTREGA, fechaDeActividad } from "./actividadesPlan.js";
 import { CALENDARIOS_ESCOLARES, calendarioParaFecha, proximaEntregaReportes } from "../data/calendarioEscolarMINERD.js";
 import {
-  calcularResumenEstudiante, celdasDesdeIndicadores, normalizarNotasCompetencias, notasConCalculoAceptado,
+  calcularResumenEstudiante, celdasDesdeIndicadores, mostrarPeriodo, normalizarNotasCompetencias, notasConCalculoAceptado,
 } from "../utils/resumenCalificaciones.js";
 import { columnasDelRegistro } from "../utils/bloquesCompetencia.js";
 import { notasCalculadas, vistaEnColumnas } from "../utils/registroVista.js";
@@ -93,7 +93,7 @@ export const cfDelRegistro = ({ registroCalificaciones = null, ids = [], indicad
   const desdeIndicadores = [], aMano = [], distintas = [];
   normalizadas.competencias.forEach((comp, ci) => comp.periodos.forEach((per, pi) => {
     if (per.p === "" || per.p === null || per.p === undefined) return;
-    if (per.desactualizado) distintas.push({ celda: nombreCelda(ci, pi), aMano: Number(per.p), calculo: per.valorCalculado });
+    if (per.desactualizado) distintas.push({ celda: nombreCelda(ci, pi), aMano: mostrarPeriodo(per.p), calculo: mostrarPeriodo(per.valorCalculado) });
     if (per.origenCelda === "indicadores" && per.fuente === "instrumentos" && !per.ajusteManual) desdeIndicadores.push(nombreCelda(ci, pi));
     else aMano.push(nombreCelda(ci, pi));
   }));

@@ -49,7 +49,7 @@ registerHooks({
 
 const hilo = await import("../src/services/hiloPedagogico.js");
 const { aplicarAjusteManual } = await import("../src/utils/notaRegistro.js");
-const { calcularResumenEstudiante, celdasDesdeIndicadores, completivaAplica, extraordinariaAplica } = await import("../src/utils/resumenCalificaciones.js");
+const { calcularResumenEstudiante, celdasDesdeIndicadores, completivaAplica, extraordinariaAplica, mostrarPeriodo } = await import("../src/utils/resumenCalificaciones.js");
 const { consolidarEvaluacionInstrumentos, sincronizarEvaluacionPedagogica } = await import("../src/services/nucleoPedagogicoService.js");
 const {
   competenciasDeIndicadores, indiceCompetenciaUnica, motivoSinCeldaLegacy,
@@ -69,7 +69,7 @@ await check("consolidarNotaAspecto: 31.45 / 30.53 / 30.53 (no 32/31/31)", () => 
   const puntos = aspectos.map((aspecto) => hilo.consolidarNotaAspecto({ aspecto, instrumentos: [instrumento], resultados: [resultado] }).valorCalculadoPuntos);
   assert.deepEqual(puntos, [31.45, 30.53, 30.53]);
 });
-await check("la celda de la C.F. da 93 para 4-3-4-3 (antes 94): una sola ronda a entero", () => {
+await check("la celda de la C.F. guarda 92,51 para 4-3-4-3 y la casilla muestra 93 (antes 94; decisión de César 2026-12-01: el decimal sube al bloque)", () => {
   const notas = aspectos.map((a) => ({
     aspectoId: a.aspectoId, estudianteId: "e",
     valorObtenido: hilo.consolidarNotaAspecto({ aspecto: a, instrumentos: [instrumento], resultados: [resultado] }).valorCalculadoPuntos,
@@ -78,7 +78,9 @@ await check("la celda de la C.F. da 93 para 4-3-4-3 (antes 94): una sola ronda a
     competencias: [{ indicadoresLogro: [{ id: "I1" }, { id: "I2" }, { id: "I3" }] }],
     aspectos, instrumentos: [instrumento], resultados: [resultado], notas, ids: ["e"], nivel: "Secundaria",
   });
-  assert.deepEqual(Object.values(celdas), [93]);
+  const [celda] = Object.values(celdas);
+  assert.ok(Math.abs(celda - 92.51) < 1e-9, `celda ${celda}`);
+  assert.equal(mostrarPeriodo(celda), 93);
 });
 await check("regla 12 compara al entero: 31 a mano vs 30.53 no es «Nuevo cálculo»", () => {
   assert.equal(hilo.distintosAlEntero(31, 30.53), false);
