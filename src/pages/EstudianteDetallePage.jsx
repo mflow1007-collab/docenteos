@@ -189,28 +189,12 @@ function EstudianteDetallePage({ estudiante, onVolver = () => {}, initialTab = "
   const asistenciaNum = sinAsistencia ? 0 : asistencia;
   const faltas = sinAsistencia ? 0 : Math.max(0, 100 - asistenciaNum);
 
-  const evolucion = sinNotas ? [] : [
-    { mes: "Ene", valor: Math.max(40, Math.min(100, promedioNum - 8)) },
-    { mes: "Feb", valor: Math.max(40, Math.min(100, promedioNum - 5)) },
-    { mes: "Mar", valor: Math.max(40, Math.min(100, promedioNum - 10)) },
-    { mes: "Abr", valor: Math.max(40, Math.min(100, promedioNum - 4)) },
-    { mes: "May", valor: Math.max(40, Math.min(100, promedioNum - 2)) },
-    { mes: "Jun", valor: promedioNum },
-  ];
-
-  const areas = sinNotas ? [] : [
-    { area: "Matematica", valor: Math.max(40, Math.min(100, promedioNum - 8)) },
-    { area: "Lengua",     valor: Math.max(40, Math.min(100, promedioNum + 7)) },
-    { area: "Ciencias",   valor: Math.max(40, Math.min(100, promedioNum + 10)) },
-    { area: "Ingles",     valor: Math.max(40, Math.min(100, promedioNum - 4)) },
-  ];
-
-  const periodosEstudiante = [
-    { numero: 1, nombre: "Período 1", rango: "Ene-Mar", promedio: sinNotas ? null : Math.max(45, promedioNum - 8), competencias: sinNotas ? null : 12, indicadores: sinNotas ? null : 18 },
-    { numero: 2, nombre: "Período 2", rango: "Abr-Jun", promedio: sinNotas ? null : Math.max(50, promedioNum - 4), competencias: sinNotas ? null : 16, indicadores: sinNotas ? null : 32 },
-    { numero: 3, nombre: "Período 3", rango: "Jul-Sep", promedio: sinNotas ? null : promedioNum, competencias: sinNotas ? null : 18, indicadores: sinNotas ? null : 42 },
-    { numero: 4, nombre: "Período 4", rango: "Oct-Dic", promedio: null, competencias: null, indicadores: null },
-  ];
+  // Antes: evolución mes a mes, notas de Matemática/Lengua/Ciencias/Inglés y notas
+  // por período sacadas del promedio actual (±2 a ±10) con cantidades fijas de
+  // competencias e indicadores. Nada de eso se guarda todavía: no sale ningún número.
+  const periodosEstudiante = [1, 2, 3, 4].map((numero) => ({
+    numero, nombre: `Período ${numero}`, promedio: null, competencias: null, indicadores: null,
+  }));
   const periodoSeleccionado = periodosEstudiante[periodoActual] || periodosEstudiante[2];
 
   // F6: antes había aquí un texto fijo inventado («fortalezas en Ciencias…»);
@@ -470,7 +454,7 @@ function EstudianteDetallePage({ estudiante, onVolver = () => {}, initialTab = "
     setFormEvaluacion({
       actividad: "",
       area: "Matematica",
-      calificacion: `${Math.max(50, Math.min(100, promedio + 4))}`,
+      calificacion: "",
       estado: "En progreso",
       observacion: "",
     });
@@ -542,14 +526,10 @@ function EstudianteDetallePage({ estudiante, onVolver = () => {}, initialTab = "
       <div className="detalle-tab-panel-grid">
         <article>
           <h4>Panorama actual</h4>
+          {/* Antes: texto fijo y un «objetivo de 30 días» calculado sobre el promedio, que nadie fijó */}
           <p>
-            Rendimiento actual de {promedio}% con una asistencia de {asistencia}%. El foco inmediato es consolidar habitos de estudio
-            y reducir inasistencias durante el proximo mes.
+            Promedio: {sinNotas ? "sin registrar" : `${promedio}%`} · Asistencia: {sinAsistencia ? "sin registrar" : `${asistencia}%`}
           </p>
-        </article>
-        <article>
-          <h4>Objetivo de 30 dias</h4>
-          <p>Incrementar el promedio a {Math.min(100, promedio + 6)}% y mantener asistencia por encima de 92%.</p>
         </article>
       </div>
       </>
@@ -816,8 +796,8 @@ function EstudianteDetallePage({ estudiante, onVolver = () => {}, initialTab = "
             <span className={"detalle-badge " + (estado.toLowerCase().includes("riesgo") ? "riesgo" : "ok")}>{estado}</span>
             <ul>
               <li>Curso: {curso}</li>
-              <li>Edad: {edad} anos</li>
-              <li>Fecha de nacimiento: {fechaNacimiento}</li>
+              <li>Edad: {edad ? `${edad} años` : "—"}</li>
+              <li>Fecha de nacimiento: {fechaNacimiento || "—"}</li>
               <li><CedulaEditable estudiante={estudiante} onGuardar={onGuardarCedula} /></li>
               <li>Madre / Tutor: {tutor}</li>
               <li>Telefono: {telefono}</li>
@@ -851,19 +831,7 @@ function EstudianteDetallePage({ estudiante, onVolver = () => {}, initialTab = "
           <div className="detalle-chart-header">
             <h3>Evolucion del promedio</h3>
           </div>
-          {sinNotas ? (
-            <p className="detalle-sin-datos">Sin calificaciones registradas aún.</p>
-          ) : (
-            <div className="detalle-line-chart">
-              {evolucion.map((p) => (
-                <div key={p.mes} className="detalle-line-col">
-                  <span style={{ height: `${p.valor}%` }} />
-                  <strong>{p.valor}</strong>
-                  <small>{p.mes}</small>
-                </div>
-              ))}
-            </div>
-          )}
+          <p className="detalle-sin-datos">Sin registrar: la app todavía no guarda el promedio mes a mes.</p>
         </article>
 
         <article className="detalle-card detalle-card-compacta detalle-card-periodo detalle-card-periodo-actual">
@@ -880,11 +848,11 @@ function EstudianteDetallePage({ estudiante, onVolver = () => {}, initialTab = "
                 <circle cx="60" cy="60" r="44" fill="none" stroke="#2563eb" strokeWidth="14" strokeDasharray={`${dashPeriodo} ${totalCirc}`} strokeDashoffset="0" transform="rotate(-90 60 60)" />
               </svg>
               <div className="detalle-donut-centro-texto">
-                <strong>{tienePromedioPeriodo ? `${periodoSeleccionado.promedio}%` : "0%"}</strong>
+                <strong>{tienePromedioPeriodo ? `${periodoSeleccionado.promedio}%` : "—"}</strong>
                 <span>Promedio</span>
               </div>
             </div>
-            <p>{tienePromedioPeriodo ? "Promedio del período actual" : "Sin evaluaciones registradas"}</p>
+            <p>{tienePromedioPeriodo ? "Promedio del período actual" : "Sin registrar"}</p>
           </div>
         </article>
 
@@ -909,19 +877,7 @@ function EstudianteDetallePage({ estudiante, onVolver = () => {}, initialTab = "
 
         <article className="detalle-card detalle-card-compacta detalle-card-rendimiento">
           <h3>Rendimiento por area</h3>
-          {sinNotas ? (
-            <p className="detalle-sin-datos">Sin calificaciones por área aún.</p>
-          ) : (
-            <div className="detalle-bars">
-              {areas.map((a) => (
-                <div key={a.area}>
-                  <span>{a.area}</span>
-                  <div className="detalle-bar-track"><i style={{ width: `${a.valor}%` }} /></div>
-                  <strong>{a.valor}%</strong>
-                </div>
-              ))}
-            </div>
-          )}
+          <p className="detalle-sin-datos">Sin registrar: esta ficha solo tiene la nota de su curso ({curso}).</p>
         </article>
       </section>
 
