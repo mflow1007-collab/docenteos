@@ -14,7 +14,7 @@
  * Ejecutar: node scripts/test-unidad-render.mjs
  */
 
-import { formatearUnidadHTML, validarUnidadRenderizada, construirInicioCanonico, construirCompetenciasDetalle, resolverTemaEnriquecido, _extraerContenidosMallaCorpus, construirSituacionNarrativa, validarFechaInicioHorario, resolverEvaluacionMomento, construirAnexosUnidad, construirPuntoPartida, construirRubricaPlan, detectarContextoAplicado, asegurarAporteProductoUnico, estructurarActividadesVivas, distribuirTiempoActividades, motivoProductoFinal, productoFinalDeDatos, sinRotuloAvance } from "../src/services/unidadAprendizajeService.js";
+import { enriquecerIndicadoresCurriculares, formatearUnidadHTML, validarUnidadRenderizada, construirInicioCanonico, construirCompetenciasDetalle, resolverTemaEnriquecido, _extraerContenidosMallaCorpus, construirSituacionNarrativa, validarFechaInicioHorario, resolverEvaluacionMomento, construirAnexosUnidad, construirPuntoPartida, construirRubricaPlan, detectarContextoAplicado, asegurarAporteProductoUnico, estructurarActividadesVivas, distribuirTiempoActividades, motivoProductoFinal, productoFinalDeDatos, sinRotuloAvance } from "../src/services/unidadAprendizajeService.js";
 import { validarVozActividad, normalizarVozActividadMINERD, corregirOrtografiaVerbos, normalizarVozBatch, nombreCortoEstructura, validarProductoFinalAutentico } from "../src/services/phaseAService.js";
 import { seleccionarMallaParaUnidad, temasOficialesDeMalla, localizarPlaceholdersProhibidos, hasActiveMallaSource } from "../src/services/bancoConocimientoService.js";
 import {
@@ -785,8 +785,8 @@ check("CONTENIDOS identifica explícitamente el tema que se está trabajando", (
   }
 });
 
-check("el PDF explica la negrita, el tachado y los indicadores pendientes", () => {
-  for (const texto of ["A trabajar en esta unidad", "Trabajado anteriormente", "Pendiente o disponible"]) {
+check("el PDF explica la negrita, lo trabajado antes (sin tachar) y los indicadores pendientes", () => {
+  for (const texto of ["A trabajar en esta unidad", "Trabajado antes con este curso", "Pendiente o disponible"]) {
     if (!html.includes(texto)) throw new Error(`falta la leyenda "${texto}"`);
   }
 });
@@ -1272,7 +1272,7 @@ check("indicadores PLANOS como strings + división exacta → bloques secuencial
   if (detalle[1].indicadores[0].descripcion !== "Indicador tres.") throw new Error("bloques desordenados");
 });
 
-check("indicadores: del tema en NEGRITA, previos TACHADOS, resto NORMAL — la tabla muestra los 3", () => {
+check("indicadores: del tema en NEGRITA, previos con su conteo y SIN tachar (César, 2026-12-01), resto NORMAL — la tabla muestra los 3", () => {
   const u = structuredClone(unidadFixture);
   // Tres indicadores en la misma competencia, uno por estado.
   u.competenciasDetalle = [{
@@ -1280,7 +1280,7 @@ check("indicadores: del tema en NEGRITA, previos TACHADOS, resto NORMAL — la t
     codigo: "ING-2-C01",
     especifica: "Comprende y expresa ideas...",
     indicadores: [
-      { codigo: "ING-2-I01", descripcion: "DEL_TEMA_marca", aplicaTemaActual: true,  trabajadoAntes: false },
+      { codigo: "ING-2-I01", descripcion: "DEL_TEMA_marca", aplicaTemaActual: true,  trabajadoAntes: true, historialAntes: { veces: 2, ultima: "2026-11-29" } },
       { codigo: "ING-2-I02", descripcion: "YA_TRABAJADO_marca", aplicaTemaActual: false, trabajadoAntes: true },
       { codigo: "ING-2-I03", descripcion: "NO_APLICA_marca", aplicaTemaActual: false, trabajadoAntes: false },
     ],
@@ -1298,14 +1298,40 @@ check("indicadores: del tema en NEGRITA, previos TACHADOS, resto NORMAL — la t
   if (!/background:#dbeafe[\s\S]{0,160}ING-2-I01/.test(out)) {
     throw new Error("el indicador del tema no quedó resaltado visualmente");
   }
-  // Ya trabajado → tachado (line-through).
-  if (!new RegExp('line-through[\\s\\S]{0,60}ING-2-I02').test(out)) {
-    throw new Error("el indicador ya trabajado no salió tachado");
+  // Ya trabajado → nunca tachado, ni el que la unidad vuelve a trabajar (antes salía en negrita Y tachado).
+  if (/line-through/.test(out.slice(out.indexOf("DEL_TEMA_marca") - 400, out.indexOf("NO_APLICA_marca")))) {
+    throw new Error("un indicador ya trabajado salió tachado");
   }
+  if (!/DEL_TEMA_marca <em[^>]*>\(trabajado 2 veces con este curso · última: 29 nov 2026\)<\/em>/.test(out)) {
+    throw new Error("el del tema ya trabajado no lleva su conteo");
+  }
+  if (!/YA_TRABAJADO_marca <em[^>]*>\(trabajado antes con este curso\)<\/em>/.test(out)) {
+    throw new Error("el ya trabajado sin conteo (unidad guardada antes) no lleva su nota");
+  }
+  if (/NO_APLICA_marca <em/.test(out)) throw new Error("el que no aplica no lleva nota");
   // No aplica → sin <strong> en su código y sin negrita/tachado envolviéndolo.
   if (/<strong>ING-2-I03<\/strong>/.test(out)) {
     throw new Error("el indicador que NO aplica salió con código en negrita");
   }
+});
+
+check("motor anterior (Francés, sin plan maestro): el documento lleva el conteo y no tacha (César, 2026-12-01)", () => {
+  const detalle = [{ codigo: "FRA-2-C01", competenciaFundamental: "Comunicativa", indicadores: [
+    { codigo: "FRA-2-I01", descripcion: "FR_TEMA_YA" }, { codigo: "FRA-2-I02", descripcion: "FR_PREVIO" }, { codigo: "FRA-2-I03", descripcion: "FR_NUEVO" },
+  ] }];
+  const enriquecido = enriquecerIndicadoresCurriculares(detalle, new Set(["FRA-2-I01", "FRA-2-I03"]), new Set(["FRA-2-I01", "FRA-2-I02"]),
+    { "FRA-2-I01": { veces: 3, ultima: "2026-10-05" }, "FRA-2-I02": { veces: 1, ultima: "2026-09-01" } });
+  const [i1, i2, i3] = enriquecido[0].indicadores;
+  if (!(i1.aplicaTemaActual && i1.trabajadoAntes && i1.historialAntes?.veces === 3)) throw new Error(`I01: ${JSON.stringify(i1)}`);
+  if (!(i2.historialAntes?.veces === 1 && !i2.aplicaTemaActual)) throw new Error(`I02: ${JSON.stringify(i2)}`);
+  if (i3.historialAntes !== null) throw new Error("I03 nunca trabajado: sin historial");
+  const u = structuredClone(unidadFixture);
+  u.competenciasDetalle = enriquecido;
+  const out = formatearUnidadHTML(u, "");
+  if (/line-through/.test(out.slice(out.indexOf("FR_TEMA_YA") - 400, out.indexOf("FR_NUEVO") + 50))) throw new Error("tachado en el motor anterior");
+  if (!/FR_TEMA_YA <em[^>]*>\(trabajado 3 veces con este curso · última: 5 oct 2026\)/.test(out)) throw new Error("falta el conteo del del tema");
+  if (!/FR_PREVIO <em[^>]*>\(trabajado 1 vez con este curso · última: 1 sep 2026\)/.test(out)) throw new Error("falta el conteo del previo");
+  if (/FR_NUEVO <em/.test(out)) throw new Error("el nuevo no lleva nota");
 });
 
 check("competenciasDetalle sigue soportando indicadores ANIDADOS (v1.3)", () => {

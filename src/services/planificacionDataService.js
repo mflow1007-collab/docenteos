@@ -408,35 +408,62 @@ export const obtenerPlanificacionActiva = async (cursoId = "", { planes = null }
   return candidata ? { ...candidata, vincularA: String(cursoId) } : null;
 };
 
-// ─── Indicadores ya trabajados en planes anteriores (para tachar) ─────────────
-// Recolecta los CÓDIGOS de indicadores que planes PREVIOS del mismo grado +
-// asignatura ya trabajaron. El generador los usa como "trabajadosAntes" para
-// mostrarlos tachados en el nuevo plan (el docente igual puede re-elegirlos).
+// ─── Indicadores ya trabajados en planes anteriores ───────────────────────────
+// Historial de los indicadores que planes PREVIOS del MISMO CURSO (grado + sección) y la misma asignatura ya
+// trabajaron. Criterio por curso (César, 2026-12-01): 2do A y 2do B son grupos distintos; un plan sin sección no
+// cuenta. «Trabajado» es información, no exclusión (César, 2026-12-01): en lenguas el currículo va en espiral, así
+// que se cuenta cuántas veces y cuándo, y la sugerencia pone delante los menos trabajados y los más antiguos.
+// UNA VEZ = UNA UNIDAD DISTINTA (mismo título): regenerar el mismo tema no es haberlo dado varias veces.
+// Los documentos guardan el plan dentro de `contenido` (metadatos, competenciasDetalle, fasesSemanales); se acepta
+// también el plan en la raíz (copias locales, pruebas).
 // Fuentes por plan: (a) competenciasDetalle[].indicadores[] con aplicaTemaActual,
 // (b) fasesSemanales[].dias[].indicadoresTrabajados[] (códigos reportados por IA).
 
 const _normCodInd = (c) =>
   String(c || "").replaceAll("[", "").replaceAll("]", "").replace(/\s/g, "").toUpperCase().trim();
 
-export const obtenerIndicadoresTrabajadosPrevios = async (grado = "", asignatura = "", { planes = null, excluirId = "" } = {}) => {
-  const lista = Array.isArray(planes)
-    ? planes
-    : (await obtenerPlanificacionesDetalladas()).data || [];
+const _normSeccion = (s) => normalizarTexto(s).replace(/^seccion\s*/, "").trim();
+
+// Fecha de la unidad (AAAA-MM-DD): su fecha de inicio o, si no tiene, la de creación del plan.
+const _fechaUnidad = (meta = {}, plan = {}) => {
+  const inicio = String(meta.fechaInicio || "").trim();
+  if (/^\d{4}-\d{2}-\d{2}/.test(inicio)) return inicio.slice(0, 10);
+  const c = plan.createdAt;
+  const ms = typeof c?.toMillis === "function" ? c.toMillis()
+    : Number.isFinite(c?.seconds) ? c.seconds * 1000
+      : Number.isFinite(c?._seconds) ? c._seconds * 1000
+        : c ? Date.parse(c) : NaN;
+  return Number.isFinite(ms) ? new Date(ms).toISOString().slice(0, 10) : "";
+};
+
+/**
+ * Historial puro (sin Firestore) de los planes de un curso.
+ * @returns {Object<string, {veces: number, ultima: string, unidades: string[]}>} por código de indicador.
+ */
+export const historialIndicadoresDePlanes = (planes = [], { grado = "", asignatura = "", seccion = "", excluirId = "" } = {}) => {
+  const sec = _normSeccion(seccion);
+  // Sin sección no hay curso: no hay historial antes que mezclar grupos.
+  if (!sec) return {};
   const g = normalizarTexto(grado).split(" ")[0]; // "1ro Secundaria" → "1ro"
   const a = normalizarTexto(asignatura);
-  const codigos = new Set();
+  // Unidad (título normalizado) → { titulo, fecha, codigos }
+  const unidades = new Map();
 
-  for (const plan of lista) {
+  for (const plan of planes || []) {
     if (excluirId && String(plan.id || "") === String(excluirId)) continue;
-    const meta = plan.metadatos || plan;
-    const pg = normalizarTexto(meta.grado || meta.grade || "").split(" ")[0];
+    const contenido = plan.contenido && typeof plan.contenido === "object" ? plan.contenido : plan;
+    const meta = contenido.metadatos || plan.metadatos || contenido;
+    const pg = normalizarTexto(meta.grado || meta.grade || contenido.grado || plan.grado || "").split(" ")[0];
     const pa = normalizarTexto(meta.asignatura || meta.subject || meta.area || "");
-    // Mismo grado y misma asignatura (o área) — no mezclar entre asignaturas
-    if (g && pg && g !== pg) continue;
+    const ps = _normSeccion(meta.seccion || meta.section || "");
+    // Mismo curso: mismo grado y misma sección; y misma asignatura (o área) — no mezclar entre asignaturas
+    if (!g || !pg || g !== pg) continue;
+    if (!ps || ps !== sec) continue;
     if (a && pa && a !== pa && !pa.includes(a) && !a.includes(pa)) continue;
 
+    const codigos = new Set();
     // (a) competenciasDetalle con aplicaTemaActual
-    for (const comp of (plan.competenciasDetalle || [])) {
+    for (const comp of (contenido.competenciasDetalle || [])) {
       for (const ind of (comp.indicadores || [])) {
         if (ind?.aplicaTemaActual) {
           const cod = _normCodInd(ind.codigo || ind.id || ind.codigoOficial);
@@ -445,7 +472,7 @@ export const obtenerIndicadoresTrabajadosPrevios = async (grado = "", asignatura
       }
     }
     // (b) indicadoresTrabajados reportados en cada clase
-    for (const fase of (plan.fasesSemanales || [])) {
+    for (const fase of (contenido.fasesSemanales || [])) {
       for (const dia of (fase.dias || [])) {
         for (const cod of (dia.indicadoresTrabajados || [])) {
           const n = _normCodInd(cod);
@@ -453,6 +480,39 @@ export const obtenerIndicadoresTrabajadosPrevios = async (grado = "", asignatura
         }
       }
     }
+    if (!codigos.size) continue;
+
+    const titulo = String(meta.titulo || meta.tema || plan.tema || "").trim();
+    const clave = normalizarTexto(titulo) || `plan:${plan.id || unidades.size}`;
+    const fecha = _fechaUnidad(meta, plan);
+    const unidad = unidades.get(clave) || { titulo, fecha: "", codigos: new Set() };
+    if (fecha > unidad.fecha) unidad.fecha = fecha;
+    codigos.forEach((c) => unidad.codigos.add(c));
+    unidades.set(clave, unidad);
   }
-  return Array.from(codigos);
+
+  const historial = {};
+  for (const { titulo, fecha, codigos } of unidades.values()) {
+    for (const cod of codigos) {
+      const h = historial[cod] || { veces: 0, ultima: "", unidades: [] };
+      h.veces += 1;
+      if (fecha > h.ultima) h.ultima = fecha;
+      if (titulo) h.unidades.push(titulo);
+      historial[cod] = h;
+    }
+  }
+  return historial;
 };
+
+/** Historial de indicadores del curso, leyendo los planes del docente. */
+export const obtenerHistorialIndicadores = async (grado = "", asignatura = "", { seccion = "", planes = null, excluirId = "" } = {}) => {
+  if (!_normSeccion(seccion)) return {};
+  const lista = Array.isArray(planes)
+    ? planes
+    : (await obtenerPlanificacionesDetalladas()).data || [];
+  return historialIndicadoresDePlanes(lista, { grado, asignatura, seccion, excluirId });
+};
+
+/** Solo los códigos ya trabajados con el curso (lo que usa el motor anterior y la marca del documento). */
+export const obtenerIndicadoresTrabajadosPrevios = async (grado = "", asignatura = "", opciones = {}) =>
+  Object.keys(await obtenerHistorialIndicadores(grado, asignatura, opciones));

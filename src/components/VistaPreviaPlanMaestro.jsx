@@ -15,9 +15,11 @@ import {
   PLAN_MAESTRO_INICIAL, calcularVistaPrevia, resolverIndicadoresEstructurados, competenciasDeMalla,
   temasDeLaUnidad, alternarUnionConSiguiente, fijarPartes, fijarSesiones, repartirDeNuevo,
   alternarCompetencia, alternarIndicador, alternarAspecto, prellenarSinPisar, debePrellenarPlanMaestro, competenciasDelFormulario, conIndicadoresSugeridos,
+  avisosIndicadores, historialNormalizado, textoHistorialIndicador,
 } from "../services/vistaPreviaPlanMaestroService.js";
+import { fallosMapaAntesDeGenerar } from "../services/unidadAprendizajeService.js";
 import SituacionAprendizajePanel from "./SituacionAprendizajePanel.jsx";
-import { obtenerIndicadoresTrabajadosPrevios } from "../services/planificacionDataService.js";
+import { obtenerHistorialIndicadores } from "../services/planificacionDataService.js";
 
 const NOMBRE_CATEGORIA = {
   vocabulario: "Vocabulario", gramatica: "Gramática", expresiones: "Expresiones", funcionales: "Funcionales",
@@ -29,6 +31,7 @@ const NOMBRE_ROL = {
 const NOMBRE_ACCION = { responde: "responde", produce: "produce", interactua: "interactúa" };
 
 const cajaError = { background: "#fff1f2", border: "1px solid #fda4af", borderRadius: 8, padding: "8px 10px", color: "#7f1d1d", fontSize: 13, margin: "8px 0" };
+const cajaAviso = { background: "#fffbeb", border: "1px solid #fcd34d", borderRadius: 8, padding: "8px 10px", color: "#78350f", fontSize: 13, margin: "6px 0" };
 const cajaFase = { border: "1px solid #e2e8f0", borderRadius: 8, padding: "10px 12px", marginTop: 8 };
 const chip = (activo) => ({
   border: `1px solid ${activo ? "#7c3aed" : "#cbd5e1"}`, background: activo ? "#ede9fe" : "#fff",
@@ -77,24 +80,31 @@ export default function VistaPreviaPlanMaestro({ datos, onChange, mallaPayload, 
   // Siempre con los datos más recientes (el prellenado espera a que termine el título).
   const datosActuales = useRef(datos);
   useEffect(() => { datosActuales.current = datos; });
-  // Indicadores ya trabajados en planes anteriores del mismo grado y asignatura: salen tachados y no se marcan
-  // por defecto (César, 2026-11-16). Si no se pueden leer, la lista queda vacía y no se tacha nada.
-  const [trabajados, setTrabajados] = useState([]);
-  const trabajadosRef = useRef([]);
+  // Historial de los indicadores en planes anteriores del mismo curso (grado + sección) y asignatura: cuántas veces y
+  // cuándo. Es información, no exclusión (César, 2026-12-01): ordena la sugerencia, no tacha ni quita nada.
+  // Si no se puede leer, el historial queda vacío.
+  const [trabajados, setTrabajados] = useState({});
+  const trabajadosRef = useRef({});
   useEffect(() => {
     let vivo = true;
-    if (!datos.grado || !datos.asignatura) { setTrabajados([]); trabajadosRef.current = []; return undefined; }
-    obtenerIndicadoresTrabajadosPrevios(datos.grado, datos.asignatura)
-      .then((lista) => { if (vivo) { const l = (lista || []).map((c) => String(c).toUpperCase()); setTrabajados(l); trabajadosRef.current = l; } })
-      .catch(() => { if (vivo) { setTrabajados([]); trabajadosRef.current = []; } });
+    if (!datos.grado || !datos.asignatura || !datos.seccion) { setTrabajados({}); trabajadosRef.current = {}; return undefined; }
+    obtenerHistorialIndicadores(datos.grado, datos.asignatura, { seccion: datos.seccion })
+      .then((h) => { if (vivo) { setTrabajados(h || {}); trabajadosRef.current = h || {}; } })
+      .catch(() => { if (vivo) { setTrabajados({}); trabajadosRef.current = {}; } });
     return () => { vivo = false; };
-  }, [datos.grado, datos.asignatura]);
-  // La lista llega después del prellenado: si DocenteOS marcó un indicador ya trabajado, se recalcula su sugerencia.
+  }, [datos.grado, datos.asignatura, datos.seccion]);
+  // El historial llega después del prellenado: si el docente no ha cambiado los indicadores que DocenteOS sugirió sin
+  // historial, se vuelven a sugerir con él (cambia el orden, no la regla).
   useEffect(() => {
     const actual = datosActuales.current.planMaestro;
-    if (!trabajados.length || !estructura.indicadores || !actual?.prellenado) return;
-    if (!(actual.indicadoresElegidos || []).some((id) => trabajados.includes(String(id).toUpperCase()))) return;
-    onChange({ ...datosActuales.current, planMaestro: conIndicadoresSugeridos({ ...PLAN_MAESTRO_INICIAL, ...actual }, { indicadores: estructura.indicadores, datos: datosActuales.current, trabajados }) });
+    if (!Object.keys(trabajados).length || !estructura.indicadores || !actual?.prellenado) return;
+    const pmActual = { ...PLAN_MAESTRO_INICIAL, ...actual };
+    const opciones = { indicadores: estructura.indicadores, datos: datosActuales.current };
+    const sinHistorial = conIndicadoresSugeridos(pmActual, { ...opciones, trabajados: {} }).indicadoresElegidos;
+    if (sinHistorial.join() !== (pmActual.indicadoresElegidos || []).join()) return;
+    const conHistorial = conIndicadoresSugeridos(pmActual, { ...opciones, trabajados });
+    if (conHistorial.indicadoresElegidos.join() === sinHistorial.join()) return;
+    onChange({ ...datosActuales.current, planMaestro: conHistorial });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [trabajados, estructura.indicadores]);
   // Sin pisar lo que el docente ya eligió (si tocó el plan antes de que DocenteOS lo prellenara).
@@ -138,6 +148,14 @@ export default function VistaPreviaPlanMaestro({ datos, onChange, mallaPayload, 
   }, [datos.competenciasFundamentalesSeleccionadas, estructura.indicadores]);
 
   const vista = calcularVistaPrevia({ datos: datosPlan, mallaPayload });
+  // Lo que detendría la generación en el mapa de clases (p. ej. indicadores que no caben): se ve aquí, antes de Generar.
+  const fallosMapa = useMemo(
+    () => (vista.plan && !vista.error
+      ? fallosMapaAntesDeGenerar({ datos: datosPlan, mallaPayload, numSemanas: datosPlan.numSemanas, diasClase: datosPlan.diasClase, horasPorDia: datosPlan.horasPorDia, duracionMin: datosPlan.duracionHoraClase })
+      : []),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [datos, mallaPayload, horario?.numSemanas, horario?.diasClase, horario?.horasPorDia, Boolean(vista.plan), vista.error],
+  );
   // Si las sesiones fijadas no cuadran, se muestran las fases del reparto
   // automático para que el docente pueda corregirlas junto al error.
   const base = !vista.plan && pm.sesionesPorFase
@@ -179,6 +197,8 @@ export default function VistaPreviaPlanMaestro({ datos, onChange, mallaPayload, 
     );
   } else {
     const competencias = competenciasDeMalla(mallaPayload, estructura.indicadores);
+    const avisos = avisosIndicadores(pm, { indicadores: estructura.indicadores, datos, trabajados });
+    const historial = historialNormalizado(trabajados);
     cuerpo = (
       <>
         <SituacionAprendizajePanel datos={datos} onChange={onChange} pm={pm} temas={temasDeLaUnidad(datos)} />
@@ -244,8 +264,9 @@ export default function VistaPreviaPlanMaestro({ datos, onChange, mallaPayload, 
         <div className="pd-section-title" style={{ marginTop: 12 }}>Competencias e indicadores</div>
         <p className="pd-hint" style={{ margin: "0 0 6px" }}>
           Elige las competencias de la unidad. DocenteOS marca los indicadores que van con el tema y caben en la
-          unidad; los tachados ya se trabajaron en un plan anterior. Puedes marcar o quitar los que quieras.
+          unidad; delante, los menos trabajados con este curso. Puedes marcar o quitar los que quieras.
         </p>
+        {avisos.general.map((a) => <div key={a} style={cajaAviso} role="status">⚠ {a}</div>)}
         <div className="pd-comp-fund-grid">
           {competencias.map((c) => {
             const activa = pm.competenciasElegidas.includes(c.id);
@@ -264,24 +285,24 @@ export default function VistaPreviaPlanMaestro({ datos, onChange, mallaPayload, 
         {competencias.filter((c) => pm.competenciasElegidas.includes(c.id)).map((c) => (
           <div key={c.id} style={cajaFase}>
             <strong style={{ fontSize: 13 }}>{c.nombre}</strong>
-            {!estructura.indicadores.some((ind) => ind.competenciaId === c.id && pm.indicadoresElegidos.includes(ind.id)) && (
+            {avisos.porCompetencia[c.id] && <div style={cajaAviso} role="status">⚠ {avisos.porCompetencia[c.id]}</div>}
+            {!avisos.porCompetencia[c.id] && !estructura.indicadores.some((ind) => ind.competenciaId === c.id && pm.indicadoresElegidos.includes(ind.id)) && (
               <div style={cajaError} role="alert">
-                Esta competencia no tiene ningún indicador marcado: los que van con el tema ya se trabajaron o no encajan.
-                Marca uno o quita la competencia.
+                Esta competencia no tiene ningún indicador marcado. Marca uno o quita la competencia.
               </div>
             )}
             {estructura.indicadores.filter((ind) => ind.competenciaId === c.id).map((ind) => {
               const elegido = pm.indicadoresElegidos.includes(ind.id);
-              const yaTrabajado = trabajados.includes(String(ind.id).toUpperCase());
+              const historialInd = textoHistorialIndicador(historial.get(String(ind.id).toUpperCase()));
               const marcados = pm.aspectosElegidos[ind.id] || [];
               return (
                 <div key={ind.id} style={{ marginTop: 6, fontSize: 13 }}>
                   <label style={{ display: "flex", gap: 6, alignItems: "flex-start" }}>
                     <input type="checkbox" checked={elegido} onChange={() => actualizar(alternarIndicador(pm, ind.id))} />
-                    <span style={yaTrabajado ? { textDecoration: "line-through", opacity: 0.72 } : undefined}>
+                    <span>
                       <em>{NOMBRE_ACCION[ind.accion]}</em> · <TextoIndicador indicador={ind} marcados={marcados} />
+                      {historialInd && <span className="pd-hint" style={{ display: "block" }}>{historialInd}</span>}
                     </span>
-                    {yaTrabajado && <span className="pd-hint" style={{ whiteSpace: "nowrap" }}>trabajado en un plan anterior</span>}
                   </label>
                   {elegido && ind.listas.map((lista, l) => (
                     <div key={l} style={{ marginLeft: 22, marginTop: 2 }}>
@@ -306,6 +327,11 @@ export default function VistaPreviaPlanMaestro({ datos, onChange, mallaPayload, 
         ))}
 
         {vista.error && <div style={cajaError} role="alert">{vista.error}</div>}
+        {fallosMapa.length > 0 && (
+          <div style={cajaError} role="alert">
+            Así la unidad no se puede generar: {fallosMapa.join("; ")}.
+          </div>
+        )}
 
         {plan && (
           <>
@@ -385,7 +411,7 @@ export default function VistaPreviaPlanMaestro({ datos, onChange, mallaPayload, 
     );
   }
 
-  const listo = Boolean(vista.plan) && !vista.error;
+  const listo = Boolean(vista.plan) && !vista.error && !fallosMapa.length;
   const resumen = listo
     ? `${vista.plan.estrategia.nombre} · ${vista.plan.fases.length} fases · ${vista.plan.horario.totalSesiones} clases${datos.productoFinalTexto ? ` · «${datos.productoFinalTexto}»` : ""}`
     : "";
@@ -394,7 +420,7 @@ export default function VistaPreviaPlanMaestro({ datos, onChange, mallaPayload, 
     <details className="pd-detalles" id="vista-previa-plan-maestro">
       <summary>
         {estructura.indicadores
-          ? <>Plan de la unidad{resumen ? <> · <strong>{resumen}</strong></> : ""} · <span style={{ fontWeight: 400 }}>revisar y ajustar (opcional)</span></>
+          ? <>Plan de la unidad{resumen ? <> · <strong>{resumen}</strong></> : ""}{fallosMapa.length > 0 && <> · <strong style={{ color: "#b91c1c" }}>así no se puede generar: ábrelo para ver por qué</strong></>} · <span style={{ fontWeight: 400 }}>revisar y ajustar (opcional)</span></>
           : "Vista previa del plan maestro (sin IA · no gasta créditos)"}
       </summary>
       {estructura.indicadores ? (
