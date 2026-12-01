@@ -380,6 +380,13 @@ export const textoHistorialIndicador = (h) => {
   return `trabajado ${h.veces === 1 ? "1 vez" : `${h.veces} veces`} con este curso${fecha}`;
 };
 /**
+ * Nota de un indicador en el documento y en el resultado: cuántas veces y cuándo se trabajó con el curso, o «trabajado
+ * antes con este curso» si solo se sabe que se trabajó (unidades guardadas antes del conteo). Nunca se tacha
+ * (César, 2026-12-01): igual en el plan maestro y en el motor anterior.
+ */
+export const textoTrabajadoAntes = (ind) =>
+  textoHistorialIndicador(ind?.historialAntes) || (ind?.trabajadoAntes ? "trabajado antes con este curso" : "");
+/**
  * Indicadores que DocenteOS marca por defecto: de las competencias elegidas, los que encajan con el tema, al menos uno
  * por competencia y en total los que caben (3, lo que soportan las clases sumativas de una unidad corta). Orden: más
  * encaje, luego menos veces trabajados con el curso, luego los trabajados hace más tiempo, luego el de la malla. Una

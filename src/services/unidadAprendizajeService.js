@@ -24,7 +24,7 @@ import {
 } from "./curriculumCombinacionService.js";
 import { escHtml, escProfundo, markdownLigeroSeguro, cursivaMarkdownSegura } from "../utils/html.js";
 import { logCaidaBaseCurricular, logFaseRedaccionFallida } from "./ai/usage.js";
-import { prepararPlanMaestroGeneracion, armarEntradaPlanMaestro, historialNormalizado, textoHistorialIndicador, sinCompetenciasQueNoCorresponden } from "./vistaPreviaPlanMaestroService.js";
+import { prepararPlanMaestroGeneracion, armarEntradaPlanMaestro, historialNormalizado, textoTrabajadoAntes, sinCompetenciasQueNoCorresponden } from "./vistaPreviaPlanMaestroService.js";
 import { vincularInstrumentosConClases, conGuiaEnTextos, fasesDeActividades, conReemplazos, focoDeFila, minutosInicioPresentacion, diagnosticoDeFases, titulosParecidos, titulosSimilares, alcanceDeSituacion, semillaVigente, asuntoDeLectura, sinEquiposEnModelo, sinEquiposEnTodo, tituloConLaFuncion, conConcordanciaEnTitulo, adaptacionSinTecnologia, adaptacionesNEAEDelMenu, avisoAudienciaMultiple, conObservacionesFijas, sinEstrategiasAjenas, sinEncuestaSiNoHay, recursosSinTruncar, conNivelSatisfactorio, tituloDeClase, titulosDeTareas, sinLugaresEnClase, armarMapaClases, ponerSecuencias, fallosQueDetienen, planDesdeMapa, conFichaDeUnidad, ambienteDeMapa, evaluacionDeFila, EVALUACION_CIERRE_MAPA, EVALUACION_INICIO_MAPA, humanosDeFila, muestraDeAudiencia, tituloCorto, tituloConSeccionTrabajada, didacticosDeFila, conFirmas, inicioPresentacion, minutosPorTarea, sinEquipos, sinGrabado, conTitulosCorregidos, necesitaLugares, ampliacionSinLugares, minutosConDiagnostico, INICIO_PRIMERA_CLASE, organizadorDesdeMapa, checklistDesdeMapa } from "./mapaClasesService.js";
 import { versionDeBuild } from "../utils/buildInfo.js";
 import { ALCANCE_POR_SEMILLA, ASUNTO_LECTURA_POR_SEMILLA, ASUNTO_LECTURA_GENERAL, FUENTE_POR_SEMILLA, NOMBRE_MODELO_POR_SEMILLA, NOMBRE_MODELO_GENERAL, RETROALIMENTACION_SEGUNDA_CLASE } from "../data/tareasPorTipoTrabajo.js";
@@ -3742,8 +3742,11 @@ const codigosIndicadoresTrabajados = (fasesSemanales = []) => {
   return codigos;
 };
 
-const enriquecerIndicadoresCurriculares = (detalle = [], codigosActuales = new Set(), codigosPrevios = new Set()) =>
-  (detalle || []).map((comp) => ({
+// historialAntes: cuántas veces y cuándo se trabajó con el curso, para la nota del documento (sin tachar, también en
+// el motor anterior; César, 2026-12-01). trabajadoAntes queda como dato.
+export const enriquecerIndicadoresCurriculares = (detalle = [], codigosActuales = new Set(), codigosPrevios = new Set(), historialAntes = {}) => {
+  const historial = historialNormalizado(historialAntes);
+  return (detalle || []).map((comp) => ({
     ...comp,
     indicadores: (comp.indicadores || []).map((ind) => {
       const item = typeof ind === "string"
@@ -3756,16 +3759,20 @@ const enriquecerIndicadoresCurriculares = (detalle = [], codigosActuales = new S
         descripcion: item.descripcion || item.texto || "",
         aplicaTemaActual: codigoNorm ? codigosActuales.has(codigoNorm) : false,
         trabajadoAntes: codigoNorm ? codigosPrevios.has(codigoNorm) : false,
+        historialAntes: codigoNorm && historial.get(codigoNorm)?.veces
+          ? { veces: historial.get(codigoNorm).veces, ultima: historial.get(codigoNorm).ultima }
+          : null,
       };
     }),
   }));
+};
 
 // Etapa 6 (regla 4.3): con plan maestro, lo elegido por el docente manda. Cada
 // indicador elegido guarda sus trozos (indicador COMPLETO con los aspectos
 // elegidos marcados, para la plantilla) y su recorte (para el registro). Las
 // competencias llevan `elegidaPlan`. Sin plan, el detalle queda igual.
 // Unidad con plan maestro: «trabajado antes» es información, no tachado (César, 2026-12-01). Cada indicador lleva
-// cuántas veces y cuándo se trabajó con el curso (historialAntes); el motor anterior sigue con su tachado.
+// cuántas veces y cuándo se trabajó con el curso (historialAntes). El motor anterior muestra lo mismo en el documento.
 const marcarIndicadoresPlan = (detalle = [], rutaPlanMaestro = null, historialAntes = {}) => {
   if (!rutaPlanMaestro?.plan) return detalle;
   const historial = historialNormalizado(historialAntes);
@@ -6194,6 +6201,7 @@ export const generarUnidadAprendizaje = async (datosFormulario) => {
     detalleTemprano,
     indicadoresActuales,
     indicadoresPrevios,
+    historialIndicadoresAntes,
   ), rutaPlanMaestro, historialIndicadoresAntes);
   const indicadoresDetalle = competenciasDetalleEnriquecidas.flatMap((c) => c.indicadores || [])
     .filter((i) => typeof i === "object");
@@ -7269,30 +7277,25 @@ export const formatearUnidadHTML = (unidad, logoUrl = "", { pieAdmin = "" } = {}
         <div style="margin:0 0 7pt;padding:5pt 7pt;border:1px solid #cbd5e1;background:#f8fafc;font-size:9.5pt">
           <strong>● A trabajar en esta unidad</strong>
           ${conPlan ? `<span style="margin-left:12pt"><span style="${estiloAspecto}">aspecto elegido</span></span>` : ''}
-          ${conPlan
-            ? '<span style="margin-left:12pt;color:#475569">● Trabajado antes con este curso (veces y última fecha)</span>'
-            : '<span style="margin-left:12pt;text-decoration:line-through;opacity:.72">● Trabajado anteriormente</span>'}
+          <span style="margin-left:12pt;color:#475569">● Trabajado antes con este curso (veces y última fecha)</span>
           <span style="margin-left:12pt">● Pendiente o disponible</span>
         </div>`;
       // Indicador puede ser string (unidades guardadas legacy) u objeto
       // { codigo, descripcion } con el código oficial de la malla (IL-…)
       // Formato por estado del indicador (regla del documento modelo del dueño):
       //  · del TEMA a trabajar → NEGRITA completa (código + descripción)
-      //  · YA trabajado antes  → TACHADO (constancia de lo cubierto)
+      //  · YA trabajado antes  → nota con cuántas veces y cuándo, SIN tachar (César, 2026-12-01)
       //  · no aplica           → texto NORMAL (código incluido, sin negrita)
       // La tabla siempre muestra los 21; solo cambia el formato de cada uno.
-      // Plan maestro: cuántas veces y cuándo se trabajó con el curso, sin tachar (César, 2026-12-01).
+      // Cuántas veces y cuándo se trabajó con el curso, sin tachar, en el plan maestro y en el motor anterior.
       const notaHistorial = (ind) => {
-        const texto = textoHistorialIndicador(ind?.historialAntes);
+        const texto = textoTrabajadoAntes(ind);
         return texto ? ` <em style="color:#475569;font-weight:400">(${escHtml(texto)})</em>` : '';
       };
       const indicadorHtml = (ind) => {
         if (typeof ind === 'string') return escHtml(ind);
         if (Array.isArray(ind?.segmentos) && ind.segmentos.some((t) => t.elegido)) {
-          const estiloBloque = [
-            'display:block;border-left:4px solid #1d4ed8;padding:4px 6px',
-            ind?.trabajadoAntes ? 'text-decoration:line-through;opacity:.72' : '',
-          ].filter(Boolean).join(';');
+          const estiloBloque = 'display:block;border-left:4px solid #1d4ed8;padding:4px 6px';
           const texto = ind.segmentos
             .map((t) => (t.elegido ? `<span style="${estiloAspecto}">${escHtml(t.texto)}</span>` : escHtml(t.texto)))
             .join('');
@@ -7300,7 +7303,6 @@ export const formatearUnidadHTML = (unidad, logoUrl = "", { pieAdmin = "" } = {}
         }
         const estilo = [
           ind?.aplicaTemaActual ? 'display:block;font-weight:700;background:#dbeafe;border-left:4px solid #1d4ed8;padding:4px 6px;color:#172554' : '',
-          ind?.trabajadoAntes ? 'text-decoration:line-through;opacity:.72' : '',
         ].filter(Boolean).join(';');
         const abrir = estilo ? `<span style="${estilo}">` : '';
         const cerrar = estilo ? '</span>' : '';

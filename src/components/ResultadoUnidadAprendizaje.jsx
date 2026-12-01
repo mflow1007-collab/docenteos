@@ -8,6 +8,7 @@ import { useState } from "react";
 import AuditoriaModal from "./AuditoriaModal.jsx";
 import { auth } from "../firebase";
 import { esUsuarioDocenteOS } from "../utils/permisos.js";
+import { textoTrabajadoAntes } from "../services/vistaPreviaPlanMaestroService.js";
 
 const textoSeguro = (value) => {
   if (typeof value === "string" || typeof value === "number") return String(value).trim();
@@ -140,20 +141,19 @@ export default function ResultadoUnidadAprendizaje({ unidad, onGuardar, onDescar
     if (typeof ind === "string") ind = { descripcion: ind };
     const codigo = ind?.codigo || ind?.id || ind?.codigoOficial || "";
     const descripcion = ind?.descripcion || ind?.texto || "";
-    const style = {
-      fontWeight: ind?.aplicaTemaActual ? 800 : undefined,
-      textDecoration: ind?.trabajadoAntes ? "line-through" : undefined,
-      opacity: ind?.trabajadoAntes ? 0.72 : undefined,
-    };
+    // Ya trabajado: nota con cuántas veces y cuándo, sin tachar (César, 2026-12-01).
+    const style = { fontWeight: ind?.aplicaTemaActual ? 800 : undefined };
+    const nota = textoTrabajadoAntes(ind);
     const texto = (
       <span style={style}>
         {codigo && <><strong>{codigo}</strong> — </>}
         {descripcion}
+        {nota && <em style={{ fontWeight: 400, color: "#475569" }}> ({nota})</em>}
       </span>
     );
     // En modo edición: checkbox para marcar/desmarcar si el plan trabaja este
-    // indicador. Marcado = negrita. El docente elige de los 21, aunque estén
-    // tachados por haberse trabajado antes.
+    // indicador. Marcado = negrita. El docente elige de los 21, aunque ya se
+    // hayan trabajado antes.
     if (editando && compIdx !== null && indIdx !== null) {
       return (
         <label style={{ display: "flex", alignItems: "flex-start", gap: 6, cursor: "pointer" }}>
@@ -277,7 +277,7 @@ export default function ResultadoUnidadAprendizaje({ unidad, onGuardar, onDescar
 
       {editando && (
         <div className="mensaje info" style={{ background: "#eff6ff", border: "1px solid #bfdbfe", color: "#1e40af" }}>
-          ✏️ <strong>Modo edición:</strong> marca o desmarca los indicadores que trabaja este plan. Los marcados salen en <strong>negrita</strong>; los ya trabajados en un plan anterior aparecen <span style={{ textDecoration: "line-through" }}>tachados</span> pero puedes volver a elegirlos. Pulsa <strong>Listo</strong> y luego <strong>Guardar</strong> para conservar los cambios.
+          ✏️ <strong>Modo edición:</strong> marca o desmarca los indicadores que trabaja este plan. Los marcados salen en <strong>negrita</strong>; los ya trabajados con este curso llevan cuántas veces y cuándo, y puedes volver a elegirlos. Pulsa <strong>Listo</strong> y luego <strong>Guardar</strong> para conservar los cambios.
         </div>
       )}
 
@@ -452,7 +452,7 @@ export default function ResultadoUnidadAprendizaje({ unidad, onGuardar, onDescar
             style={{ display: "flex", flexWrap: "wrap", gap: "6px 16px", fontSize: 12.5 }}
           >
             <span><strong>● A trabajar en esta unidad</strong></span>
-            <span style={{ textDecoration: "line-through", opacity: 0.72 }}>● Trabajado anteriormente</span>
+            <span style={{ color: "#475569" }}>● Trabajado antes con este curso (veces y última fecha)</span>
             <span>● Pendiente o disponible</span>
           </div>
         )}
