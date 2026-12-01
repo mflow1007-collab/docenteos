@@ -126,6 +126,23 @@ paso("ruido de coma flotante: se limpia sin redondear la nota (121,51/200 → 60
   assert.equal(mostrarPeriodo(60.755), 61);
 });
 
+paso("vista: el ,5 sube sobre el valor ya limpio, no con toFixed sobre el crudo", () => {
+  // Medido en Node 24: toFixed sobre el crudo da 60.75 (con el ruido guardado
+  // 60.754999999999995), 81.25 y 1.00. La vista da 60.76, 81.26 y 1.01.
+  assert.equal((60.754999999999995).toFixed(2), "60.75");
+  assert.equal((81.255).toFixed(2), "81.25");
+  assert.equal((1.005).toFixed(2), "1.00");
+  assert.equal(mostrarDecimales(60.755), "60.76");
+  assert.equal(mostrarDecimales(81.255), "81.26");
+  assert.equal(mostrarDecimales(1.005), "1.01");
+  assert.equal(mostrarDecimales(60.754999999999995), "60.76");
+  assert.equal(mostrarDecimales(81, 2, { fijos: true }), "81.00");
+  assert.equal(mostrarDecimales(79.25, 1, { fijos: true }), "79.3");
+  // En pantalla no queda ningún toFixed sobre un valor de nota sin pasar por la vista
+  const pagina = readFileSync(new URL("../src/pages/RegistroCalificacionesPage.jsx", import.meta.url), "utf8");
+  assert.ok(!/(cfExacto|avg|pcProm|\bv)\.toFixed\(/.test(pagina), "toFixed sobre el valor crudo");
+});
+
 paso("no quedan copias de la regla fuera del punto único", () => {
   for (const ruta of ["../src/utils/bloquesCompetencia.js", "../src/pages/RegistroCalificacionesPage.jsx", "../src/services/expedienteEstudianteService.js"]) {
     const texto = readFileSync(new URL(ruta, import.meta.url), "utf8");

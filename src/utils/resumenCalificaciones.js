@@ -140,11 +140,14 @@ export const mostrarPeriodo = (valor) => {
  * decimales, ,5 sube (60,755 → 60,76). Antes `toFixed` mostraba 60,75 por el
  * ruido binario. Solo vista: nunca se calcula desde aquí.
  */
-export const mostrarDecimales = (valor) => {
+export const mostrarDecimales = (valor, decimales = 2, { fijos = false } = {}) => {
   const n = limpiarFlotante(valor);
   if (!Number.isFinite(n)) return "";
-  if (Number.isInteger(n)) return String(n);
-  return (Math.round(n * 100 + 1e-9) / 100).toFixed(2);
+  if (Number.isInteger(n) && !fijos) return String(n);
+  const f = 10 ** decimales;
+  // El ,5 se decide sobre el valor ya limpio; toFixed solo da formato a un
+  // número que ya tiene `decimales` cifras (no vuelve a redondear el crudo)
+  return (Math.round(n * f + 1e-9) / f).toFixed(decimales);
 };
 
 export function calcularResumenEstudiante(notas) {
