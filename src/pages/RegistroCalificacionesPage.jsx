@@ -29,7 +29,7 @@ import { esRegistroAnecdotico } from "../utils/registroAnecdotico.js";
 import { escHtml } from "../utils/html.js";
 import { revisarListaEstudiantes } from "../utils/listaEstudiantes.js";
 import AvisoListaEstudiantes from "../components/AvisoListaEstudiantes.jsx";
-import { MINIMO_APROBATORIO, calcularResumenEstudiante, celdasDesdeIndicadores, completivaAplica, extraordinariaAplica, mostrarDecimales, mostrarPeriodo, normalizarNotasCompetencias, notaFinalPeriodo } from "../utils/resumenCalificaciones.js";
+import { MINIMO_APROBATORIO, calcularResumenEstudiante, celdasDesdeIndicadores, completivaAplica, extraordinariaAplica, mostrarDecimales, mostrarPeriodo, normalizarNotasCompetencias, notaFinalPeriodo, rpInvalida } from "../utils/resumenCalificaciones.js";
 import { columnasDelRegistro } from "../utils/bloquesCompetencia.js";
 import { aceptarCalculo, editarCelda, notasCalculadas, vistaEnColumnas } from "../utils/registroVista.js";
 import { depurarDatosLegado, idEstudiante, idsAmbiguosEstudiante, idsLegadoEstudiante } from "../utils/idEstudiante.js";
@@ -45,13 +45,10 @@ const ESTADOS_ASISTENCIA = ["", "P", "A", "T", "E"];
 
 // Qué va en la casilla RP (Art. 48 Párrafo I, Secundaria). Se escribe la nota
 // final del período tras la recuperación, nunca solo los puntos sueltos.
-const TEXTO_RP = "Recuperación (solo si P < 70): escribe la nota final del período = P + lo obtenido en la recuperación. No escribas solo los puntos de la recuperación.";
-// RP < P casi siempre es un error de captura (se escribieron solo los puntos)
-const rpMenorQueP = (celda) => {
-  const rp = celda?.rp;
-  if (rp === "" || rp === null || rp === undefined || !Number.isFinite(Number(rp))) return false;
-  return Number(rp) < (Number(celda?.p) || 0);
-};
+const TEXTO_RP = "Recuperación (solo si P < 70): escribe la nota final del período = P + lo obtenido en la recuperación. No escribas solo los puntos de la recuperación. Una RP menor que P sale en rojo y no cuenta hasta que la corrijas.";
+// RP < P casi siempre es un error de captura (se escribieron solo los puntos).
+// La regla vive en el punto único (rpInvalida): mientras sea inválida no cuenta.
+const rpMenorQueP = (celda) => rpInvalida(celda || {});
 const SEMANAS_ASISTENCIA = 6;
 
 const MESES_ESCOLAR = [
@@ -2484,8 +2481,8 @@ function RegistroPage({
                                 aria-invalid={rpMenorQueP(per) || undefined}
                                 className={`rg-input-nota rg-input-rp${rpMenorQueP(per) ? " rg-input-rp-error" : ""}`} />
                               {rpMenorQueP(per) && (
-                                <small className="rg-rp-aviso" role="alert" title={`RP ${per.rp} es menor que P ${mostrarPeriodo(per.p)}. En la RP va P + lo obtenido en la recuperación: no puede ser menor que P.`}>
-                                  RP &lt; P
+                                <small className="rg-rp-aviso" role="alert" title={`RP ${per.rp} es menor que P ${mostrarPeriodo(per.p)}. En la RP va P + lo obtenido en la recuperación: no puede ser menor que P. No cuenta hasta que la corrijas: la final del período se queda en P.`}>
+                                  RP &lt; P · no cuenta
                                 </small>
                               )}
                             </>
@@ -2555,7 +2552,7 @@ function RegistroPage({
                   const n = getNotasEstudiante(est.id);
                   const pv = Number(n.competencias[ci]?.periodos[pi]?.p) || 0;
                   const rv = Number(n.competencias[ci]?.periodos[pi]?.rp) || 0;
-                  return pv < MINIMO_APROBATORIO && rv > 0 ? [rv] : [];
+                  return pv < MINIMO_APROBATORIO && rv > 0 && rv >= pv ? [rv] : [];
                 });
                 return {
                   p:  pVals.length  ? Math.round(pVals.reduce((a,b)=>a+b,0)/pVals.length)   : 0,

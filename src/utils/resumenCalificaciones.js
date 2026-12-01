@@ -65,39 +65,63 @@ export const MINIMO_APROBATORIO = 70; // Secundaria (Art. 47 y 50). Primaria: 65
 export const redondearOficial = (valor) => Math.round(Number(valor) + 1e-9);
 
 /**
+ * Quita el residuo de coma flotante SIN redondear la nota: deja 12 cifras
+ * significativas (60.754999999999995 → 60.755; 81,5 sigue 81,5). Ninguna nota
+ * real usa tantas cifras: lo que se pierde es solo ruido de la división.
+ */
+export const limpiarFlotante = (valor) => {
+  const n = Number(valor);
+  return Number.isFinite(n) ? Number(n.toPrecision(12)) : n;
+};
+
+/**
+ * RP inválida (Art. 48 Párrafo I): en la RP va P + lo obtenido en la
+ * recuperación, así que nunca puede ser menor que P. Mientras lo sea, NO cuenta
+ * (decisión de César, 2026-12-01): la final del período se queda en P y la
+ * casilla sigue marcada en rojo hasta que el docente la corrija.
+ */
+export const rpInvalida = ({ p, rp } = {}) => {
+  if (rp === "" || rp === null || rp === undefined || !Number.isFinite(Number(rp))) return false;
+  return Number(rp) < (Number(p) || 0);
+};
+
+/**
  * Final de UN período (Secundaria, Art. 48 Párrafo I): P si llega al mínimo; si
- * no, la RP escrita, que ya es P + lo obtenido en la recuperación; si no hay RP, P.
+ * no, la RP escrita, que ya es P + lo obtenido en la recuperación; si no hay RP,
+ * P. Una RP menor que P es inválida (rpInvalida) y no cuenta: queda P.
  */
 export const notaFinalPeriodo = ({ p, rp } = {}) => {
   const np = Number(p) || 0;
   const nrp = Number(rp) || 0;
-  return np >= MINIMO_APROBATORIO ? np : nrp > 0 ? nrp : np;
+  if (np >= MINIMO_APROBATORIO) return np;
+  if (nrp > 0 && !rpInvalida({ p, rp })) return nrp;
+  return np;
 };
 
 /** Final de un bloque (Art. 49): promedio EXACTO de los períodos con nota; 0 sin ninguno. */
 export const finalBloque = (periodos = []) => {
   const validos = periodos.map(notaFinalPeriodo).filter((v) => v > 0);
-  return validos.length ? validos.reduce((a, b) => a + b, 0) / validos.length : 0;
+  return validos.length ? limpiarFlotante(validos.reduce((a, b) => a + b, 0) / validos.length) : 0;
 };
 
 /** C.F. (Art. 50): promedio exacto de los bloques y un solo redondeo. */
 export const calificacionFinal = (finalesBloque = []) => {
   const validos = finalesBloque.filter((v) => v > 0);
-  const exacta = validos.length ? validos.reduce((a, b) => a + b, 0) / validos.length : 0;
+  const exacta = validos.length ? limpiarFlotante(validos.reduce((a, b) => a + b, 0) / validos.length) : 0;
   return { exacta, cf: exacta > 0 ? redondearOficial(exacta) : 0 };
 };
 
 /** Completiva (Art. 51): 50 % de la C.F. entera + 50 % del examen; un solo redondeo. */
 export const calificacionCompletiva = (cf, examen) => {
-  const parteCF = (Number(cf) || 0) * 0.5;
-  const parteExamen = (Number(examen) || 0) * 0.5;
+  const parteCF = limpiarFlotante((Number(cf) || 0) * 0.5);
+  const parteExamen = limpiarFlotante((Number(examen) || 0) * 0.5);
   return { parteCF, parteExamen, total: redondearOficial(parteCF + parteExamen) };
 };
 
 /** Extraordinaria (Art. 52): 30 % de la C.F. entera + 70 % del examen; un solo redondeo. */
 export const calificacionExtraordinaria = (cf, examen) => {
-  const parteCF = (Number(cf) || 0) * 0.3;
-  const parteExamen = (Number(examen) || 0) * 0.7;
+  const parteCF = limpiarFlotante((Number(cf) || 0) * 0.3);
+  const parteExamen = limpiarFlotante((Number(examen) || 0) * 0.7);
   return { parteCF, parteExamen, total: redondearOficial(parteCF + parteExamen) };
 };
 
@@ -111,11 +135,16 @@ export const mostrarPeriodo = (valor) => {
   return Number.isFinite(n) ? redondearOficial(n) : valor;
 };
 
-/** Cómo se MUESTRA un valor con decimales (bloque, C.F. exacta, partes). Solo vista: nunca se calcula desde aquí. */
+/**
+ * Cómo se MUESTRA un valor con decimales (bloque, C.F. exacta, partes): 2
+ * decimales, ,5 sube (60,755 → 60,76). Antes `toFixed` mostraba 60,75 por el
+ * ruido binario. Solo vista: nunca se calcula desde aquí.
+ */
 export const mostrarDecimales = (valor) => {
-  const n = Number(valor);
+  const n = limpiarFlotante(valor);
   if (!Number.isFinite(n)) return "";
-  return Number.isInteger(n) ? String(n) : n.toFixed(2);
+  if (Number.isInteger(n)) return String(n);
+  return (Math.round(n * 100 + 1e-9) / 100).toFixed(2);
 };
 
 export function calcularResumenEstudiante(notas) {
@@ -222,7 +251,7 @@ export function celdasDesdeIndicadores({
   for (const [clave, { puntos, maximo }] of suma) {
     // Valor EXACTO del período (p. ej. 81,5): la casilla lo muestra entero
     // (mostrarPeriodo) pero el bloque y la C.F. se calculan con el decimal (Art. 49-50)
-    if (maximo > 0) celdas[clave] = (puntos / maximo) * 100;
+    if (maximo > 0) celdas[clave] = limpiarFlotante((puntos / maximo) * 100);
   }
   return { celdas, sinCompetencia: [...sinCompetencia], sinPeriodo };
 }

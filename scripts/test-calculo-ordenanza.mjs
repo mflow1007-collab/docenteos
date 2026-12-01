@@ -8,7 +8,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import {
   MINIMO_APROBATORIO, calcularResumenEstudiante, calificacionCompletiva, calificacionExtraordinaria,
-  calificacionFinal, celdasDesdeIndicadores, finalBloque, mostrarDecimales, mostrarPeriodo, notaFinalPeriodo, redondearOficial,
+  calificacionFinal, celdasDesdeIndicadores, finalBloque, limpiarFlotante, mostrarDecimales, mostrarPeriodo, notaFinalPeriodo, redondearOficial, rpInvalida,
 } from "../src/utils/resumenCalificaciones.js";
 import { unirCeldas } from "../src/utils/bloquesCompetencia.js";
 
@@ -99,6 +99,31 @@ paso("celda del período desde indicadores: se guarda 81,5 y la casilla muestra 
 paso("RP (Art. 48): la casilla ya trae P + recuperación y es la final del período", () => {
   assert.equal(notaFinalPeriodo({ p: 68, rp: 76 }), 76);
   assert.equal(notaFinalPeriodo({ p: 72, rp: 90 }), 72);
+});
+
+paso("RP < P no cuenta mientras el aviso está activo: la final queda en P (Félix: P 61, RP 50 → 61)", () => {
+  assert.equal(rpInvalida({ p: 61, rp: 50 }), true);
+  assert.equal(notaFinalPeriodo({ p: 61, rp: 50 }), 61);
+  const r = calcularResumenEstudiante(est([[[61, 50]]]));
+  assert.equal(r.cf, 61);
+  assert.equal(finalBloque([{ p: 60.755, rp: 50 }]), 60.755);
+});
+
+paso("en cuanto el docente corrige a RP ≥ P, la RP se aplica normalmente", () => {
+  assert.equal(rpInvalida({ p: 61, rp: 72 }), false);
+  assert.equal(notaFinalPeriodo({ p: 61, rp: 72 }), 72);
+  assert.equal(notaFinalPeriodo({ p: 61, rp: 61 }), 61);
+  assert.equal(calcularResumenEstudiante(est([[[61, 72]]])).cf, 72);
+  assert.equal(rpInvalida({ p: 61, rp: "" }), false);
+});
+
+paso("ruido de coma flotante: se limpia sin redondear la nota (121,51/200 → 60,755, no 60.754999999999995)", () => {
+  assert.equal(limpiarFlotante(60.754999999999995), 60.755);
+  assert.equal(limpiarFlotante(81.5), 81.5);
+  assert.equal(limpiarFlotante(92.51), 92.51);
+  assert.equal(limpiarFlotante((121.51000000000002 / 200) * 100), 60.755);
+  assert.equal(mostrarDecimales(60.754999999999995), "60.76"); // vista: 2 decimales, ,5 sube
+  assert.equal(mostrarPeriodo(60.755), 61);
 });
 
 paso("no quedan copias de la regla fuera del punto único", () => {
