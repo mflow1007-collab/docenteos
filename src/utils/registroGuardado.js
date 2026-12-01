@@ -25,3 +25,32 @@ export const sinIndefinidos = (valor) => {
  * (la página solo lo lee; una copia vieja del navegador no debe pisarlo).
  */
 export const payloadRemotoDePagina = ({ evaluacionesInstrumentos: _soloLectura, ...resto } = {}) => resto;
+
+/**
+ * Lectura del registro desde la nube para el curso abierto: «cargando», «error»
+ * u «ok». Una lectura de OTRO curso cuenta como «cargando» (2026-12-01). PURO.
+ */
+export const estadoLecturaRegistro = (lectura, cursoId) => {
+  if (!lectura || String(lectura.cursoId) !== String(cursoId)) return { estado: "cargando", motivo: "" };
+  return { estado: lectura.estado === "ok" || lectura.estado === "error" ? lectura.estado : "cargando", motivo: lectura.motivo || "" };
+};
+
+/**
+ * ¿Se puede escribir el registro (Firestore o borrador local)? Solo si la lectura
+ * de la nube dio «ok». Si no, guardar subiría campos vacíos o un borrador encima
+ * de lo que hay en la nube (setDoc con merge sustituye listas y mapas vacíos). PURO.
+ */
+export const escrituraRegistroPermitida = (lectura, cursoId) => estadoLecturaRegistro(lectura, cursoId).estado === "ok";
+
+/**
+ * Botón «Guardar»: desactivado mientras se lee el registro, si la lectura falló o
+ * mientras se calcula la C.F. desde los indicadores. PURO.
+ */
+export const estadoBotonGuardar = ({ lectura, cursoId, estadoCalculo = "listo", guardando = false } = {}) => {
+  const { estado } = estadoLecturaRegistro(lectura, cursoId);
+  if (guardando) return { desactivado: true, texto: "⏳ Guardando..." };
+  if (estado === "cargando") return { desactivado: true, texto: "⏳ Leyendo el registro…" };
+  if (estado === "error") return { desactivado: true, texto: "🚫 Sin lectura: no se guarda" };
+  if (estadoCalculo === "cargando") return { desactivado: true, texto: "⏳ Calculando notas…" };
+  return { desactivado: false, texto: "💾 Guardar" };
+};

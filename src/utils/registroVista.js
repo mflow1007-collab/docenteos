@@ -47,10 +47,16 @@ export const notasPorCompetencia = (notas, registro) => {
  * «listo». Solo con «listo» se escriben las celdas automáticas y el expediente
  * (2026-12-01: guardar antes de que cargue el cálculo las vaciaba). PURO.
  */
-export const estadoCalculoCF = ({ cursoId = "", mallaEstado = "cargando", resultados = null, calculoListo = false } = {}) => {
+export const estadoCalculoCF = ({ cursoId = "", mallaEstado = "cargando", resultados = null, hilo = null, calculoListo = false } = {}) => {
+  // Sin malla oficial no hay cálculo desde los indicadores: «listo» SIN celdas
+  // automáticas (se guardan las notas a mano y el expediente; decisión de César,
+  // 2026-12-01). Las celdas automáticas ya guardadas se conservan, no se vacían.
+  if (mallaEstado === "sin_malla") return { estado: "listo", motivo: "", sinMalla: true };
+  // Una lectura del hilo fallida (aspectos, notas por indicador, instrumentos)
+  // es «error» aunque haya cálculo: con ella el mapa de celdas sale vacío
+  if (hilo && String(hilo.cursoId) === String(cursoId) && hilo.motivo) return { estado: "error", motivo: hilo.motivo };
   if (calculoListo) return { estado: "listo", motivo: "" };
   if (mallaEstado === "error") return { estado: "error", motivo: "no se pudo leer la malla del curso" };
-  if (mallaEstado === "sin_malla") return { estado: "error", motivo: "el curso no tiene malla oficial" };
   if (resultados && String(resultados.cursoId) === String(cursoId) && resultados.error) {
     return { estado: "error", motivo: `no se pudieron leer los resultados (${resultados.error})` };
   }
@@ -63,10 +69,11 @@ export const estadoCalculoCF = ({ cursoId = "", mallaEstado = "cargando", result
  * cual (con las ediciones a mano del docente): nunca se vacía una celda automática
  * por falta de cálculo.
  */
-export const notasCalculadas = (notas, { registro, celdas = {}, estadoCalculo = "listo" } = {}) => {
+export const notasCalculadas = (notas, { registro, celdas = {}, estadoCalculo = "listo", sinMalla = false } = {}) => {
   const base = notasPorCompetencia(notas, registro);
   const cantidad = Math.max(cantidadDe(registro), base?.competencias?.length || 0);
-  if (estadoCalculo !== "listo") return base ? normalizarNotasCompetencias(base, cantidad) : base;
+  // Sin cálculo «listo», o sin malla (no hay cálculo posible): lo guardado tal cual
+  if (estadoCalculo !== "listo" || sinMalla) return base ? normalizarNotasCompetencias(base, cantidad) : base;
   return aplicarCeldasIndicadores(base, celdas, cantidad).notas;
 };
 

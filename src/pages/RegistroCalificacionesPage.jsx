@@ -32,6 +32,7 @@ import AvisoListaEstudiantes from "../components/AvisoListaEstudiantes.jsx";
 import { MINIMO_APROBATORIO, calcularResumenEstudiante, celdasDesdeIndicadores, completivaAplica, extraordinariaAplica, mostrarDecimales, mostrarPeriodo, normalizarNotasCompetencias, notaFinalPeriodo, rpInvalida } from "../utils/resumenCalificaciones.js";
 import { columnasDelRegistro } from "../utils/bloquesCompetencia.js";
 import { aceptarCalculo, editarCelda, estadoCalculoCF, notasCalculadas, vistaEnColumnas } from "../utils/registroVista.js";
+import { estadoBotonGuardar, estadoLecturaRegistro, escrituraRegistroPermitida } from "../utils/registroGuardado.js";
 import { depurarDatosLegado, idEstudiante, idsAmbiguosEstudiante, idsLegadoEstudiante } from "../utils/idEstudiante.js";
 import { useAuth } from "../context/AuthContext.jsx";
 import { AIService } from "../services/ai/AIService.js";
@@ -366,11 +367,16 @@ function RegistroPage({
   // F7 — C.F. desde las notas por indicador: listo = cursoId ya cargado
   const [registroListo, setRegistroListo] = useState("");
   const [hiloListo, setHiloListo] = useState("");
+  // Lecturas del hilo que fallaron (aspectos, notas por indicador, instrumentos):
+  // sin ellas el mapa de celdas sale vacío y vaciaría las celdas automáticas
+  const [errorHilo, setErrorHilo] = useState({ cursoId: "", motivo: "" });
   const [resultadosCurso, setResultadosCurso] = useState({ cursoId: "", lista: [], error: "" });
   const [avisoCF, setAvisoCF] = useState(null);
   // Abrir no escribe nada: autoguardado y borrador solo tras un cambio del docente
   const [cambioDocente, setCambioDocente] = useState(false);
   const marcarCambio = () => setCambioDocente(true);
+  // Lectura del registro desde la nube: sin «ok» no se escribe nada (2026-12-01)
+  const [lecturaRegistro, setLecturaRegistro] = useState({ cursoId: "", estado: "cargando", motivo: "" });
   const notasPendientesRef = useRef({});
   const estudiantesModificadosRef = useRef(new Set());
   const [guardando, setGuardando] = useState(false);
@@ -386,6 +392,8 @@ function RegistroPage({
   const registroCargadoRef = useRef(false);
 
   const cursoId = curso?.id || "registro-general";
+  const lecturaNube = estadoLecturaRegistro(lecturaRegistro, cursoId);
+  const puedeEscribirRegistro = escrituraRegistroPermitida(lecturaRegistro, cursoId);
   const draftKey = getDraftKey(cursoId);
 
   // Fase 9 — avance curricular por indicador (carga perezosa al abrir el tab)
@@ -467,6 +475,7 @@ function RegistroPage({
   const calculoCF = useMemo(() => {
     if (mallaCompetencias.estado !== "ok" || registroListo !== cursoId || hiloListo !== cursoId) return null;
     if (resultadosCurso.cursoId !== cursoId || resultadosCurso.error) return null;
+    if (errorHilo.cursoId === cursoId && errorHilo.motivo) return null;
     const notasLista = Object.values(registroNotas);
     const sinCompetencia = new Set();
     let sinPeriodo = 0;
@@ -482,13 +491,13 @@ function RegistroPage({
     }));
     return { celdas, sinCompetencia: [...sinCompetencia], sinPeriodo };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- curso cambia junto con cursoId
-  }, [mallaCompetencias.estado, registroListo, hiloListo, cursoId, resultadosCurso, registroNotas, estudiantes, competencias, registroAspectos, instrumentosCurso]);
+  }, [mallaCompetencias.estado, registroListo, hiloListo, cursoId, resultadosCurso, errorHilo, registroNotas, estudiantes, competencias, registroAspectos, instrumentosCurso]);
 
   // «cargando» / «error» / «listo»: solo con «listo» se escriben las celdas
   // automáticas y el expediente (antes, guardar mientras cargaba las vaciaba)
   const estadoCF = useMemo(() => estadoCalculoCF({
-    cursoId, mallaEstado: mallaCompetencias.estado, resultados: resultadosCurso, calculoListo: Boolean(calculoCF),
-  }), [cursoId, mallaCompetencias.estado, resultadosCurso, calculoCF]);
+    cursoId, mallaEstado: mallaCompetencias.estado, resultados: resultadosCurso, hilo: errorHilo, calculoListo: Boolean(calculoCF),
+  }), [cursoId, mallaCompetencias.estado, resultadosCurso, errorHilo, calculoCF]);
 
   // Lo que se guardaría (por competencia, con la C.F. calculada) y lo que se ve (bloques)
   const notasGuardables = useMemo(() => {
@@ -498,10 +507,10 @@ function RegistroPage({
       const guardadas = notasEstudiantes[id];
       const celdas = calculoCF?.celdas?.[id] || {};
       if (!guardadas && !Object.keys(celdas).length) continue;
-      salida[id] = notasCalculadas(guardadas, { registro: registroColumnas, celdas, estadoCalculo: estadoCF.estado });
+      salida[id] = notasCalculadas(guardadas, { registro: registroColumnas, celdas, estadoCalculo: estadoCF.estado, sinMalla: Boolean(estadoCF.sinMalla) });
     }
     return salida;
-  }, [notasEstudiantes, calculoCF, registroColumnas, estadoCF.estado]);
+  }, [notasEstudiantes, calculoCF, registroColumnas, estadoCF.estado, estadoCF.sinMalla]);
   const notasVista = useMemo(
     () => Object.fromEntries(Object.entries(notasGuardables).map(([id, notas]) => [id, vistaEnColumnas(notas, registroColumnas)])),
     [notasGuardables, registroColumnas]
@@ -522,13 +531,14 @@ function RegistroPage({
   }), [cursoId, area, grado, seccion, anioEscolar, notasGuardables, asistencia, observaciones, evaluacionesInstrumentos]);
 
   const guardarBorradorLocal = useCallback(() => {
-    if (!cursoId || !cambioDocente) return;
+    // Sin lectura «ok» tampoco se guarda borrador: luego podría ganarle a la nube
+    if (!cursoId || !cambioDocente || !puedeEscribirRegistro) return;
     try {
       localStorage.setItem(draftKey, JSON.stringify(crearPayloadRegistro()));
     } catch {
       // Si localStorage falla, el botón Guardar sigue intentando persistir.
     }
-  }, [cursoId, cambioDocente, draftKey, crearPayloadRegistro]);
+  }, [cursoId, cambioDocente, puedeEscribirRegistro, draftKey, crearPayloadRegistro]);
 
   useEffect(() => {
     setAsistencia((prev) => {
@@ -564,11 +574,17 @@ function RegistroPage({
     }
 
     setRegistroListo("");
+    setLecturaRegistro({ cursoId, estado: "cargando", motivo: "" });
     obtenerRegistroCalificaciones(cursoId)
       .then(({ data }) => {
         if (data) aplicarRegistroGuardado(data);
+        setLecturaRegistro({ cursoId, estado: "ok", motivo: "" });
       })
-      .catch(() => {})
+      .catch((error) => {
+        // Sin lectura no se escribe nada: guardar subiría campos vacíos encima de la nube
+        console.error("[Registro] No se pudo leer el registro de la nube:", error);
+        setLecturaRegistro({ cursoId, estado: "error", motivo: error?.message || "error de lectura" });
+      })
       .finally(() => {
         registroCargadoRef.current = true;
         setRegistroListo(cursoId);
@@ -583,9 +599,17 @@ function RegistroPage({
       obtenerRegistroAspectos(cursoId),
       obtenerRegistroNotas(cursoId),
       obtenerEvidenciasCurso(cursoId),
-      obtenerInstrumentosFirestore().catch(() => ({ data: [] })),
+      obtenerInstrumentosFirestore().catch(() => ({ success: false, data: [] })),
     ]).then(([aspectosRes, notasRes, evidenciasRes, instrumentosRes]) => {
       if (!activo) return;
+      // Las lecturas devuelven { success: false, data: <copia local> } al fallar:
+      // si alguna falló, el cálculo queda en «error» y no se tocan las celdas
+      const fallidas = [
+        aspectosRes?.success === false && "aspectos",
+        notasRes?.success === false && "notas por indicador",
+        instrumentosRes?.success === false && "instrumentos",
+      ].filter(Boolean);
+      setErrorHilo({ cursoId, motivo: fallidas.length ? `no se pudieron leer: ${fallidas.join(", ")}` : "" });
       const aspectos = (aspectosRes.data || []).sort((a, b) => (Number(a.orden) || 0) - (Number(b.orden) || 0));
       const notas = Object.fromEntries((notasRes.data || []).map((nota) => [nota.notaId || `${nota.estudianteId}_${nota.aspectoId}`, nota]));
       setRegistroAspectos(aspectos);
@@ -599,6 +623,7 @@ function RegistroPage({
       setHiloListo(cursoId);
     }).catch(() => {
       if (activo) {
+        setErrorHilo({ cursoId, motivo: "no se pudieron leer las notas por indicador" });
         setRegistroAspectos([]);
         setRegistroNotas({});
         setEvidenciasCurso([]);
@@ -634,7 +659,7 @@ function RegistroPage({
   }, [registroNotas]);
 
   useEffect(() => {
-    if (!cursoId || !registroCargadoRef.current || !cambioDocente) return;
+    if (!cursoId || !registroCargadoRef.current || !cambioDocente || !puedeEscribirRegistro) return;
 
     const timer = setTimeout(() => {
       const payload = crearPayloadRegistro();
@@ -653,7 +678,7 @@ function RegistroPage({
     }, 700);
 
     return () => clearTimeout(timer);
-  }, [cursoId, registroCargadoRef, cambioDocente, crearPayloadRegistro, guardarBorradorLocal]);
+  }, [cursoId, registroCargadoRef, cambioDocente, puedeEscribirRegistro, crearPayloadRegistro, guardarBorradorLocal]);
 
   useEffect(() => {
     if (!cursoId || !registroCargadoRef.current || !cambioDocente) return;
@@ -1051,8 +1076,9 @@ function RegistroPage({
   };
 
   const handleGuardar = async () => {
-    // Mientras el cálculo carga no se guarda (el botón ya está desactivado)
-    if (estadoCF.estado === "cargando") return;
+    // Sin lectura «ok» del registro, o mientras el cálculo carga, no se guarda
+    // (el botón ya está desactivado)
+    if (!puedeEscribirRegistro || estadoCF.estado === "cargando") return;
     setGuardando(true);
     setMensajeGuardado(null);
     let mensajeFinal = null;
@@ -1396,11 +1422,14 @@ function RegistroPage({
 
           <div className="registro-hero-actions">
             <button type="button" className="rh-btn-secondary" onClick={onVolver}>← Volver</button>
-            <button type="button" className="rh-btn-primary" onClick={handleGuardar}
-              disabled={guardando || estadoCF.estado === "cargando"}
-              title={estadoCF.estado === "cargando" ? "Espera: se están calculando las notas desde los indicadores" : undefined}>
-              {guardando ? "⏳ Guardando..." : estadoCF.estado === "cargando" ? "⏳ Calculando notas…" : "💾 Guardar"}
-            </button>
+            {(() => {
+              const boton = estadoBotonGuardar({ lectura: lecturaRegistro, cursoId, estadoCalculo: estadoCF.estado, guardando });
+              return (
+                <button type="button" className="rh-btn-primary" onClick={handleGuardar} disabled={boton.desactivado}>
+                  {boton.texto}
+                </button>
+              );
+            })()}
             <button type="button" className="rh-btn-primary" onClick={exportarPDF}>📥 PDF</button>
             <button type="button" className="rh-btn-primary" onClick={exportarExcel}>📊 Excel</button>
             <select
@@ -1414,8 +1443,19 @@ function RegistroPage({
             <button type="button" className="rh-btn-primary" onClick={exportarInformeCoordinacion}>📋 Informe para coordinación</button>
             <button type="button" className="rh-btn-ghost" onClick={() => window.print()}>🖨 Imprimir</button>
           </div>
+          {/* Lectura del registro: sin «ok» no se guarda nada */}
+          {lecturaNube.estado === "cargando" && (
+            <div role="status" style={{ marginTop: 8, fontSize: 12, fontWeight: 700, color: "rgba(255,255,255,.85)" }}>
+              ⏳ Leyendo el registro de la nube… «Guardar» se activa cuando termine.
+            </div>
+          )}
+          {lecturaNube.estado === "error" && (
+            <div role="alert" style={{ marginTop: 8, fontSize: 12, fontWeight: 700, color: "#fecaca" }}>
+              ⚠️ No se pudo leer el registro de la nube; no se guarda para no borrar lo que hay en la nube. Recarga la página para intentarlo de nuevo.
+            </div>
+          )}
           {/* Estado del cálculo desde los indicadores: visible mientras no está listo */}
-          {estadoCF.estado === "cargando" && (
+          {lecturaNube.estado === "ok" && estadoCF.estado === "cargando" && (
             <div role="status" style={{ marginTop: 8, fontSize: 12, fontWeight: 700, color: "rgba(255,255,255,.85)" }}>
               ⏳ Calculando las notas desde los indicadores… «Guardar» se activa cuando termine.
             </div>

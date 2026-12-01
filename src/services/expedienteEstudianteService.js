@@ -68,13 +68,56 @@ export function buildEvaluaciones(notas, area) { // exportada para el test
   return items;
 }
 
+// ─── Entradas del timeline que escribe el Registro ────────────────────────────
+/**
+ * ¿Es una entrada del Registro? Las nuevas llevan `origen: "registro"`. Las
+ * antiguas (sin origen) se reconocen por su forma, con las tres condiciones a
+ * la vez (criterio aprobado por César, 2026-12-01):
+ *  - evaluación: tipo «evaluacion», id «eval_c<n>_p<n>_<ts>» y título «Período N · Competencia M»;
+ *  - asistencia: tipo «asistencia», id «asis_<mes>_<ts>» y título «Asistencia …».
+ * Las del puente (tipo «evidencia», id de la evidencia) nunca cumplen. PURO.
+ */
+export const esEntradaDelRegistro = (e = {}) => {
+  if (e?.origen) return e.origen === 'registro';
+  const id = String(e?.id || '');
+  const titulo = String(e?.titulo || '');
+  if (e?.tipo === 'evaluacion' && /^eval_c\d+_p\d+_\d+$/.test(id) && /^Período \d+ · Competencia \d+$/.test(titulo)) return true;
+  if (e?.tipo === 'asistencia' && /^asis_.+_\d+$/.test(id) && /^Asistencia /.test(titulo)) return true;
+  return false;
+};
+
+/**
+ * Lo que el Registro escribe en el expediente: SOLO sus campos (promedio,
+ * asistenciaPct, evaluaciones y sus entradas del timeline). Sus entradas
+ * anteriores se quitan y se ponen las actuales (antes se duplicaban en cada
+ * «Guardar»); las de otros escritores se conservan. La identificación solo si
+ * trae valor; `observacion` solo si el Registro tiene una (nunca "" encima). PURO.
+ */
+export function datosExpedienteDelRegistro(previo = {}, {
+  docId, nombre, cursoId, cursoNombre, area, grado, promedio, asistenciaPct, evaluaciones, nuevoTimeline = [], observacion,
+} = {}) {
+  const ajenas = (previo?.timeline ?? []).filter((e) => !esEntradaDelRegistro(e));
+  const datos = {
+    promedio,
+    asistenciaPct,
+    evaluaciones,
+    timeline: [...nuevoTimeline, ...ajenas].slice(0, TOPE_TIMELINE_EXPEDIENTE),
+  };
+  const conValor = (v) => v !== undefined && v !== null && v !== '';
+  for (const [clave, valor] of Object.entries({ id: docId, nombre, cursoId, cursoNombre, area, grado })) {
+    if (conValor(valor)) datos[clave] = valor;
+  }
+  if (typeof observacion === 'string' ? observacion.trim() : conValor(observacion)) datos.observacion = observacion;
+  return datos;
+}
+
 // ─── Construye entradas de timeline para el estudiante ────────────────────────
 function buildTimeline({ est, notas, asistenciaRegistro, cursoNombre, area }) {
   const entries = [];
   const hoy = new Date().toLocaleDateString('es-DO', {
     day: '2-digit', month: 'short', year: 'numeric',
   });
-  const ts = Date.now();
+  // id estable por período y competencia (antes llevaba Date.now() y se duplicaba)
 
   // Evaluaciones por período
   notas?.competencias?.forEach((comp, ci) => {
@@ -83,7 +126,8 @@ function buildTimeline({ est, notas, asistenciaRegistro, cursoNombre, area }) {
       const valor = Number(per.p) > 0 ? limpiarFlotante(notaFinalPeriodo(per)) : 0;
       if (valor > 0) {
         entries.push({
-          id: `eval_c${ci}_p${pi}_${ts}`,
+          id: `eval_c${ci}_p${pi}`,
+          origen: 'registro',
           fecha: hoy,
           tipo: 'evaluacion',
           titulo: `Período ${pi + 1} · Competencia ${ci + 1}`,
@@ -111,7 +155,8 @@ function buildTimeline({ est, notas, asistenciaRegistro, cursoNombre, area }) {
         Math.floor(flat.filter((x) => x === 'E').length / 2);
       const pct = Math.round((presentes / total) * 100);
       entries.push({
-        id: `asis_${mes}_${ts}`,
+        id: `asis_${mes}`,
+        origen: 'registro',
         fecha: hoy,
         tipo: 'asistencia',
         titulo: `Asistencia ${mes}`,
@@ -153,7 +198,8 @@ export async function escribirExpedienteDesdeRegistro({
   const writes = estudiantesAActualizar.map(async (est) => {
     const docId = estudianteDocId(cursoId, est.id);
     const notas = notasEstudiantes?.[est.id] ?? null;
-    const promedio = calcularPromedioDesdeNotas(notas) ?? est.promedio ?? null;
+    // La C.F. del Registro o null; nunca el promedio guardado en el documento del curso
+    const promedio = calcularPromedioDesdeNotas(notas);
     const asistenciaPct =
       calcularAsistenciaDesdeRegistro(asistenciaRegistro, est.id) ??
       est.asistencia ??
@@ -173,29 +219,13 @@ export async function escribirExpedienteDesdeRegistro({
     // rechaza: allSettled lo cuenta como fallido y E2 lo deja pendiente.
     await runTransaction(db, async (tx) => {
       const snap = await tx.get(ref);
-      const timelinePrevio = snap.exists() ? (snap.data().timeline ?? []) : [];
-
-      // Deduplicar por id y truncar
-      const idsNuevos = new Set(nuevoTimeline.map((e) => e.id));
-      const merged = [
-        ...nuevoTimeline,
-        ...timelinePrevio.filter((e) => !idsNuevos.has(e.id)),
-      ].slice(0, TOPE_TIMELINE_EXPEDIENTE);
-
       tx.set(
         ref,
         {
-          id: docId,
-          nombre: est.nombre,
-          cursoId,
-          cursoNombre,
-          area,
-          grado,
-          promedio,
-          asistenciaPct,
-          evaluaciones,
-          observacion: observaciones?.[est.id] ?? '',
-          timeline: merged,
+          ...datosExpedienteDelRegistro(snap.exists() ? snap.data() : {}, {
+            docId, nombre: est.nombre, cursoId, cursoNombre, area, grado,
+            promedio, asistenciaPct, evaluaciones, nuevoTimeline, observacion: observaciones?.[est.id],
+          }),
           actualizadoEn: serverTimestamp(),
         },
         { merge: true }
