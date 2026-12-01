@@ -8,9 +8,10 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import {
   MINIMO_APROBATORIO, calcularResumenEstudiante, calificacionCompletiva, calificacionExtraordinaria,
-  calificacionFinal, celdasDesdeIndicadores, finalBloque, limpiarFlotante, mostrarDecimales, mostrarPeriodo, notaFinalPeriodo, redondearOficial, rpInvalida,
+  calificacionFinal, celdasDesdeIndicadores, finalBloque, limpiarFlotante, mostrarCalificacionTexto, mostrarDecimales, mostrarPeriodo, notaFinalPeriodo, redondearOficial, rpInvalida,
 } from "../src/utils/resumenCalificaciones.js";
 import { unirCeldas } from "../src/utils/bloquesCompetencia.js";
+const { buildEvaluaciones } = await import("../src/services/expedienteEstudianteService.js");
 
 let ok = 0;
 const paso = (nombre, fn) => { fn(); ok += 1; console.log(`  ✓ ${nombre}`); };
@@ -141,6 +142,24 @@ paso("vista: el ,5 sube sobre el valor ya limpio, no con toFixed sobre el crudo"
   // En pantalla no queda ningún toFixed sobre un valor de nota sin pasar por la vista
   const pagina = readFileSync(new URL("../src/pages/RegistroCalificacionesPage.jsx", import.meta.url), "utf8");
   assert.ok(!/(cfExacto|avg|pcProm|\bv)\.toFixed\(/.test(pagina), "toFixed sobre el valor crudo");
+});
+
+paso("expediente: Félix (P 60,755 con RP 50) guarda la final del período, la muestra 60,76 y su estado sale de la final", () => {
+  const notas = (p, rp) => ({ competencias: [{ periodos: [{ p, rp }, { p: "", rp: "" }, { p: "", rp: "" }, { p: "", rp: "" }] }] });
+  const [ev] = buildEvaluaciones(notas(60.754999999999995, 50), "Inglés");
+  assert.equal(ev.calificacion, "60.755%"); // final = P (la RP 50 no cuenta), sin ruido; sigue siendo texto
+  assert.equal(mostrarCalificacionTexto(ev.calificacion), "60.76%");
+  assert.equal(ev.estado, "En riesgo");
+  assert.match(ev.observacion, /no cuenta/);
+  // Corregida la RP (≥ P), la final es la RP y el estado sale de ella
+  const [corregida] = buildEvaluaciones(notas(60.755, 72), "Inglés");
+  assert.equal(corregida.calificacion, "72%");
+  assert.equal(corregida.estado, "Aprobado");
+  assert.equal(corregida.observacion, "Recuperación: 72%");
+  // Mismas claves que antes: el documento del expediente no cambia de forma
+  assert.deepEqual(Object.keys(ev).sort(), ["actividad", "area", "calificacion", "estado", "fecha", "observacion"]);
+  assert.equal(mostrarCalificacionTexto("85%"), "85%");
+  assert.equal(mostrarCalificacionTexto("sin nota"), "sin nota");
 });
 
 paso("no quedan copias de la regla fuera del punto único", () => {

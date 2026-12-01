@@ -16,6 +16,7 @@ import { actividadesDeEstudiante, ETIQUETAS_ENTREGA } from "../services/activida
 import { RegistroAnecdoticoPanel } from "../components/RegistroAnecdotico.jsx";
 import { esRegistroAnecdotico } from "../utils/registroAnecdotico.js";
 import { avisoCedula, depurarDatosLegado, formatearCedula } from "../utils/idEstudiante.js";
+import { mostrarCalificacionTexto } from "../utils/resumenCalificaciones.js";
 
 const EVALUACIONES_BASE_DETALLE = [];
 
@@ -572,7 +573,7 @@ function EstudianteDetallePage({ estudiante, onVolver = () => {}, initialTab = "
         {evaluaciones.length === 0
           ? <p className="detalle-sin-datos">Sin evaluaciones registradas. Usa el botón "Registrar evaluación" para agregar una.</p>
           : evaluaciones.slice(0, 3).map((ev, idx) => (
-              <p key={idx}>{ev.fecha} · {ev.actividad} · {ev.calificacion}</p>
+              <p key={idx}>{ev.fecha} · {ev.actividad} · {mostrarCalificacionTexto(ev.calificacion)}</p>
             ))
         }
       </div>
@@ -919,7 +920,7 @@ function EstudianteDetallePage({ estudiante, onVolver = () => {}, initialTab = "
                       <td>{ev.fecha}</td>
                       <td>{ev.actividad}</td>
                       <td>{ev.area}</td>
-                      <td>{ev.calificacion}</td>
+                      <td>{mostrarCalificacionTexto(ev.calificacion)}</td>
                       <td>{ev.estado}</td>
                       <td>{ev.observacion}</td>
                     </tr>
