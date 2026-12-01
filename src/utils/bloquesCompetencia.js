@@ -9,7 +9,7 @@
  * Verificación: scripts/test-bloques-competencia.mjs
  */
 import { COMP_BLOQUES_MAP, COMP_DESCRIPCIONES } from "../constants/registroCodigos.js";
-import { MINIMO_APROBATORIO, notaFinalPeriodo } from "./resumenCalificaciones.js";
+import { MINIMO_APROBATORIO, limpiarFlotante, notaFinalPeriodo } from "./resumenCalificaciones.js";
 
 // Orden de las columnas impresas. `numeros` = número de la CE (CE-LEI4, CE-LEI7…)
 const BLOQUES_REGISTRO = [[1], [2, 3], [4, 7], [5, 6]];
@@ -105,7 +105,7 @@ const conNota = (celda) => lleno(celda?.p) || lleno(celda?.rp);
 // Promedio EXACTO: antes se redondeaba a entero y borraba los decimales del bloque
 // (Art. 49-50: se redondea una sola vez, en la C.F.). Hoy la unión es solo vista
 // (registroVista.js): no cambia lo ya guardado.
-const media = (lista) => lista.reduce((a, b) => a + b, 0) / lista.length;
+const media = (lista) => limpiarFlotante(lista.reduce((a, b) => a + b, 0) / lista.length);
 
 /**
  * Une las celdas de un bloque en un período. Una sola con nota: queda igual. Dos:
