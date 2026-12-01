@@ -150,6 +150,15 @@ export const mostrarDecimales = (valor, decimales = 2, { fijos = false } = {}) =
   return (Math.round(n * f + 1e-9) / f).toFixed(decimales);
 };
 
+/**
+ * Muestra una calificación guardada como texto («60.755%») con mostrarDecimales
+ * («60.76%»). Lo que no sea «número%» se devuelve tal cual. Solo vista.
+ */
+export const mostrarCalificacionTexto = (texto) => {
+  const m = String(texto ?? "").trim().match(/^(-?\d+(?:\.\d+)?)\s*%$/);
+  return m ? `${mostrarDecimales(Number(m[1]))}%` : texto;
+};
+
 export function calcularResumenEstudiante(notas) {
   const compAvgs = notas.competencias.map((comp) => finalBloque(comp.periodos));
   const { exacta: cfExacto, cf } = calificacionFinal(compAvgs);

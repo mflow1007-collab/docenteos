@@ -1,7 +1,7 @@
 import { doc, getDoc, runTransaction, serverTimestamp } from 'firebase/firestore';
 import { auth, db } from '../firebase.js';
 import { conTiempoLimite } from '../utils/vigilarEscritura.js';
-import { MINIMO_APROBATORIO, calcularResumenEstudiante, normalizarNotasCompetencias } from '../utils/resumenCalificaciones.js';
+import { MINIMO_APROBATORIO, calcularResumenEstudiante, limpiarFlotante, normalizarNotasCompetencias, notaFinalPeriodo, rpInvalida } from '../utils/resumenCalificaciones.js';
 
 // E2d: topes únicos del expediente, compartidos por los dos escritores
 // (este servicio y nucleoPedagogicoService). Antes el timeline se recortaba a
@@ -38,7 +38,7 @@ function calcularAsistenciaDesdeRegistro(asistenciaRegistro, estId) {
 }
 
 // ─── Construye lista de evaluaciones legibles desde las notas ─────────────────
-function buildEvaluaciones(notas, area) {
+export function buildEvaluaciones(notas, area) { // exportada para el test
   if (!notas?.competencias) return [];
   const hoy = new Date().toLocaleDateString('es-DO', {
     day: '2-digit', month: 'short', year: 'numeric',
@@ -49,13 +49,18 @@ function buildEvaluaciones(notas, area) {
       const p = Number(per.p);
       const rp = Number(per.rp);
       if (p > 0) {
+        // Final del período (punto único: RP < P no cuenta), sin ruido de coma
+        // flotante. Mismos campos y tipos que antes: calificacion sigue siendo texto.
+        const final = limpiarFlotante(notaFinalPeriodo(per));
         items.push({
           fecha: hoy,
           actividad: `Período ${pi + 1} — Competencia ${ci + 1}`,
           area,
-          calificacion: `${p}%`,
-          estado: p >= MINIMO_APROBATORIO ? 'Aprobado' : 'En riesgo',
-          observacion: rp > 0 ? `Recuperación: ${rp}%` : '',
+          calificacion: `${final}%`,
+          estado: final >= MINIMO_APROBATORIO ? 'Aprobado' : 'En riesgo',
+          observacion: rp > 0
+            ? `Recuperación: ${limpiarFlotante(rp)}%${rpInvalida(per) ? ' (menor que P: no cuenta hasta corregirla)' : ''}`
+            : '',
         });
       }
     });
@@ -74,7 +79,8 @@ function buildTimeline({ est, notas, asistenciaRegistro, cursoNombre, area }) {
   // Evaluaciones por período
   notas?.competencias?.forEach((comp, ci) => {
     comp.periodos.forEach((per, pi) => {
-      const valor = Number(per.p) || 0;
+      // Misma final del período que en las evaluaciones (no la P cruda)
+      const valor = Number(per.p) > 0 ? limpiarFlotante(notaFinalPeriodo(per)) : 0;
       if (valor > 0) {
         entries.push({
           id: `eval_c${ci}_p${pi}_${ts}`,
