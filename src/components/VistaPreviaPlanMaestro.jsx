@@ -77,18 +77,18 @@ export default function VistaPreviaPlanMaestro({ datos, onChange, mallaPayload, 
   // Siempre con los datos más recientes (el prellenado espera a que termine el título).
   const datosActuales = useRef(datos);
   useEffect(() => { datosActuales.current = datos; });
-  // Indicadores ya trabajados en planes anteriores del mismo grado y asignatura: salen tachados y no se marcan
-  // por defecto (César, 2026-11-16). Si no se pueden leer, la lista queda vacía y no se tacha nada.
+  // Indicadores ya trabajados en planes anteriores del mismo curso (grado + sección) y asignatura: salen tachados y
+  // no se marcan por defecto (César, 2026-11-16; por curso, 2026-12-01). Si no se pueden leer, no se tacha nada.
   const [trabajados, setTrabajados] = useState([]);
   const trabajadosRef = useRef([]);
   useEffect(() => {
     let vivo = true;
-    if (!datos.grado || !datos.asignatura) { setTrabajados([]); trabajadosRef.current = []; return undefined; }
-    obtenerIndicadoresTrabajadosPrevios(datos.grado, datos.asignatura)
+    if (!datos.grado || !datos.asignatura || !datos.seccion) { setTrabajados([]); trabajadosRef.current = []; return undefined; }
+    obtenerIndicadoresTrabajadosPrevios(datos.grado, datos.asignatura, { seccion: datos.seccion })
       .then((lista) => { if (vivo) { const l = (lista || []).map((c) => String(c).toUpperCase()); setTrabajados(l); trabajadosRef.current = l; } })
       .catch(() => { if (vivo) { setTrabajados([]); trabajadosRef.current = []; } });
     return () => { vivo = false; };
-  }, [datos.grado, datos.asignatura]);
+  }, [datos.grado, datos.asignatura, datos.seccion]);
   // La lista llega después del prellenado: si DocenteOS marcó un indicador ya trabajado, se recalcula su sugerencia.
   useEffect(() => {
     const actual = datosActuales.current.planMaestro;

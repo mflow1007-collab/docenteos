@@ -409,16 +409,24 @@ export const obtenerPlanificacionActiva = async (cursoId = "", { planes = null }
 };
 
 // ─── Indicadores ya trabajados en planes anteriores (para tachar) ─────────────
-// Recolecta los CÓDIGOS de indicadores que planes PREVIOS del mismo grado +
-// asignatura ya trabajaron. El generador los usa como "trabajadosAntes" para
-// mostrarlos tachados en el nuevo plan (el docente igual puede re-elegirlos).
+// Recolecta los CÓDIGOS de indicadores que planes PREVIOS del MISMO CURSO (grado + sección) y la misma asignatura
+// ya trabajaron. El generador los usa como "trabajadosAntes" para mostrarlos tachados en el nuevo plan (el docente
+// igual puede re-elegirlos). Criterio por curso (César, 2026-12-01): 2do A y 2do B son grupos distintos; lo que
+// trabajó uno no lo trabajó el otro. Un plan sin sección no cuenta (no se sabe de qué grupo es).
+// Los documentos guardan el plan dentro de `contenido` (metadatos, competenciasDetalle, fasesSemanales); antes se
+// leía de la raíz y la lista salía siempre vacía. Se acepta también el plan en la raíz (copias locales, pruebas).
 // Fuentes por plan: (a) competenciasDetalle[].indicadores[] con aplicaTemaActual,
 // (b) fasesSemanales[].dias[].indicadoresTrabajados[] (códigos reportados por IA).
 
 const _normCodInd = (c) =>
   String(c || "").replaceAll("[", "").replaceAll("]", "").replace(/\s/g, "").toUpperCase().trim();
 
-export const obtenerIndicadoresTrabajadosPrevios = async (grado = "", asignatura = "", { planes = null, excluirId = "" } = {}) => {
+const _normSeccion = (s) => normalizarTexto(s).replace(/^seccion\s*/, "").trim();
+
+export const obtenerIndicadoresTrabajadosPrevios = async (grado = "", asignatura = "", { seccion = "", planes = null, excluirId = "" } = {}) => {
+  const sec = _normSeccion(seccion);
+  // Sin sección no hay curso: no se tacha nada antes que mezclar grupos.
+  if (!sec) return [];
   const lista = Array.isArray(planes)
     ? planes
     : (await obtenerPlanificacionesDetalladas()).data || [];
@@ -428,15 +436,18 @@ export const obtenerIndicadoresTrabajadosPrevios = async (grado = "", asignatura
 
   for (const plan of lista) {
     if (excluirId && String(plan.id || "") === String(excluirId)) continue;
-    const meta = plan.metadatos || plan;
-    const pg = normalizarTexto(meta.grado || meta.grade || "").split(" ")[0];
+    const contenido = plan.contenido && typeof plan.contenido === "object" ? plan.contenido : plan;
+    const meta = contenido.metadatos || plan.metadatos || contenido;
+    const pg = normalizarTexto(meta.grado || meta.grade || contenido.grado || plan.grado || "").split(" ")[0];
     const pa = normalizarTexto(meta.asignatura || meta.subject || meta.area || "");
-    // Mismo grado y misma asignatura (o área) — no mezclar entre asignaturas
-    if (g && pg && g !== pg) continue;
+    const ps = _normSeccion(meta.seccion || meta.section || "");
+    // Mismo curso: mismo grado y misma sección; y misma asignatura (o área) — no mezclar entre asignaturas
+    if (!g || !pg || g !== pg) continue;
+    if (!ps || ps !== sec) continue;
     if (a && pa && a !== pa && !pa.includes(a) && !a.includes(pa)) continue;
 
     // (a) competenciasDetalle con aplicaTemaActual
-    for (const comp of (plan.competenciasDetalle || [])) {
+    for (const comp of (contenido.competenciasDetalle || [])) {
       for (const ind of (comp.indicadores || [])) {
         if (ind?.aplicaTemaActual) {
           const cod = _normCodInd(ind.codigo || ind.id || ind.codigoOficial);
@@ -445,7 +456,7 @@ export const obtenerIndicadoresTrabajadosPrevios = async (grado = "", asignatura
       }
     }
     // (b) indicadoresTrabajados reportados en cada clase
-    for (const fase of (plan.fasesSemanales || [])) {
+    for (const fase of (contenido.fasesSemanales || [])) {
       for (const dia of (fase.dias || [])) {
         for (const cod of (dia.indicadoresTrabajados || [])) {
           const n = _normCodInd(cod);

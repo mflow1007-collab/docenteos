@@ -132,13 +132,13 @@ export function useUnidadAprendizaje() {
         usarCredito,
       });
       if (temaUnidad) await registrarTemaEnHistorial(temaUnidad);
-      // Indicadores ya trabajados en planes anteriores del mismo grado +
-      // asignatura → se muestran TACHADOS en el nuevo plan (el docente igual
-      // puede re-elegirlos). No es fatal si falla la lectura del historial.
+      // Indicadores ya trabajados en planes anteriores del mismo curso (grado +
+      // sección) y asignatura → se muestran TACHADOS en el nuevo plan (el docente
+      // igual puede re-elegirlos). No es fatal si falla la lectura del historial.
       let indicadoresTrabajadosAntes = [];
       try {
         indicadoresTrabajadosAntes = await obtenerIndicadoresTrabajadosPrevios(
-          unidadDatos.grado, unidadDatos.asignatura,
+          unidadDatos.grado, unidadDatos.asignatura, { seccion: unidadDatos.seccion },
         );
       } catch { /* sin historial, se genera sin tachados */ }
       // Indicadores (REFORZAR): el DIAGNÓSTICO de inicio de año (punto de partida,
