@@ -81,7 +81,7 @@ paso("unir dos competencias en un bloque no borra decimales (antes redondeaba a 
   assert.equal(u.p, 77.5);
 });
 
-paso("RP: la regla del período no cambia hasta medir las RP capturadas", () => {
+paso("RP (Art. 48): la casilla ya trae P + recuperación y es la final del período", () => {
   assert.equal(notaFinalPeriodo({ p: 68, rp: 76 }), 76);
   assert.equal(notaFinalPeriodo({ p: 72, rp: 90 }), 72);
 });

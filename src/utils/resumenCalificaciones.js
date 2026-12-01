@@ -44,8 +44,9 @@ export function normalizarNotasCompetencias(notas, cantidadCompetencias = 4) {
 //     + 70 % examen (Art. 52). La C.F. que entra es la entera oficial del Art. 50;
 //     la suma se redondea una vez, nunca cada parte por separado.
 //   - RP (Art. 48 Párrafo I): va la SUMA del período más lo obtenido en la
-//     recuperación. PENDIENTE: la fórmula todavía toma la RP como la nota final
-//     del período (ver notaFinalPeriodo) hasta medir cómo se capturaron las RP.
+//     recuperación, y esa suma es la final del período. La pantalla lo rotula y
+//     avisa si RP < P. Medido el 2026-12-01: 0 RP capturadas en toda la base, así
+//     que no hubo nada que convertir (decisión de César).
 //
 // NIVEL PRIMARIO (NO implementado, decisión de César 2026-12-01): el mínimo es
 // 65 (Art. 30 y 37) y la RP REEMPLAZA al período (Art. 30 inciso e), p. ej.
@@ -64,9 +65,8 @@ export const MINIMO_APROBATORIO = 70; // Secundaria (Art. 47 y 50). Primaria: 65
 export const redondearOficial = (valor) => Math.round(Number(valor) + 1e-9);
 
 /**
- * Final de UN período: P si llega al mínimo; si no, la RP escrita; si no, P.
- * PENDIENTE (Art. 48): en Secundaria la RP debe ser P + lo obtenido en la
- * recuperación. No se cambia hasta medir las RP ya capturadas.
+ * Final de UN período (Secundaria, Art. 48 Párrafo I): P si llega al mínimo; si
+ * no, la RP escrita, que ya es P + lo obtenido en la recuperación; si no hay RP, P.
  */
 export const notaFinalPeriodo = ({ p, rp } = {}) => {
   const np = Number(p) || 0;
