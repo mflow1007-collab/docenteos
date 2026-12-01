@@ -18,7 +18,7 @@ import { readFileSync } from "node:fs";
 import {
   resolverIndicadoresEstructurados, competenciasDeMalla, prellenarPlanMaestro, indicadoresSugeridos, conIndicadoresSugeridos,
   avisosIndicadores, competenciasSinEncaje, historialNormalizado, textoHistorialIndicador, encajeConTema, tablaFuncionesDe,
-  temasDeLaUnidad, alternarIndicador,
+  temasDeLaUnidad, alternarIndicador, sinCompetenciasQueNoCorresponden, calcularVistaPrevia,
 } from "../src/services/vistaPreviaPlanMaestroService.js";
 import { fallosMapaAntesDeGenerar, prepararMapaClases } from "../src/services/unidadAprendizajeService.js";
 
@@ -183,6 +183,32 @@ check("sin mapa de clases (apagado o sin estrategia) no hay fallos que mostrar",
   const seis = { ...d, planMaestro: { ...d.planMaestro, indicadoresElegidos: SEIS } };
   igual(fallosMapaAntesDeGenerar({ datos: { ...seis, usarMapaClases: false }, ...horario }), [], "apagado");
   igual(fallosMapaAntesDeGenerar({ datos: { ...seis, planMaestro: { ...seis.planMaestro, estrategia: "" } }, ...horario }), [], "sin estrategia: lo muestra la vista previa");
+});
+
+check("competencia que no corresponde y sin indicadores: sale del plan y de las fundamentales, sin bloquear", () => {
+  const datos = { ...base, titulo: "Deporte, tiempo libre y recreación" };
+  const d = prellenado(datos);
+  const { datos: filtrados, quitadas } = sinCompetenciasQueNoCorresponden({ datos: d, mallaPayload: malla });
+  igual(quitadas, ["Científica y Tecnológica"], "quitada");
+  igual(filtrados.planMaestro.competenciasElegidas, ["ING-2-C01"], "fuera del plan");
+  igual(filtrados.competenciasFundamentalesSeleccionadas, ["Comunicativa"], "fuera de las fundamentales del documento");
+  const vista = calcularVistaPrevia({ datos: filtrados, mallaPayload: malla });
+  assert(!vista.error, vista.error);
+  igual(vista.plan.competencias.filter((c) => c.elegida).map((c) => c.id), ["ING-2-C01"], "el plan solo declara la Comunicativa");
+  igual(d.planMaestro.competenciasElegidas, COMPS, "no toca los datos del formulario");
+});
+
+check("lo que el docente marca a mano se respeta; nunca se quitan todas; fuera del plan maestro no se toca", () => {
+  const datos = { ...base, titulo: "Deporte, tiempo libre y recreación" };
+  const d = prellenado(datos);
+  const conI15 = { ...d, planMaestro: alternarIndicador(d.planMaestro, "ING-2-I15") };
+  igual(sinCompetenciasQueNoCorresponden({ datos: conI15, mallaPayload: malla }).quitadas, [], "marcó I15: la competencia se queda");
+  const soloC05 = prellenado({ ...datos, competenciasFundamentalesSeleccionadas: ["Científica y Tecnológica"] });
+  igual(sinCompetenciasQueNoCorresponden({ datos: soloC05, mallaPayload: malla }).quitadas, [], "la única competencia no se quita");
+  const frances = JSON.parse(readFileSync(new URL("../src/data/curriculo/mallas/malla_frances_2do_secundaria_2023.json", import.meta.url), "utf8"));
+  const r = sinCompetenciasQueNoCorresponden({ datos: d, mallaPayload: frances });
+  assert(r.datos === d && !r.quitadas.length, "Francés (motor anterior): sin cambios");
+  igual(sinCompetenciasQueNoCorresponden({ datos: prellenado(), mallaPayload: malla }).quitadas, [], "Free Time: todas corresponden");
 });
 
 console.log(`\n${pasos} pasos OK, ${fallos} fallos`);

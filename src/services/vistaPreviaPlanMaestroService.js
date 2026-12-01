@@ -427,7 +427,7 @@ export const avisosIndicadores = (pm, opciones = {}) => {
   if (!args.competenciasIds.length || !args.indicadores.length) return { general, porCompetencia };
   const temas = args.temas.map((t) => `«${t}»`).join(" · ") || "el tema";
   competenciasSinEncaje(args).forEach((cid) => {
-    porCompetencia[cid] = `Ningún indicador de esta competencia encaja con ${temas}: no corresponde a esta unidad. Quítala; si la dejas, la unidad diría que evalúa algo que no trabaja.`;
+    porCompetencia[cid] = `Ningún indicador de esta competencia encaja con ${temas}: no corresponde a esta unidad. Quítala. Si la dejas sin indicadores, no saldrá en el documento: una unidad no declara una competencia que no evalúa.`;
   });
   const historial = historialNormalizado(args.trabajados);
   const repetidos = (pm.indicadoresElegidos || []).filter((id) => historial.get(String(id).toUpperCase())?.veces > 0);
@@ -435,6 +435,38 @@ export const avisosIndicadores = (pm, opciones = {}) => {
     general.push(`${repetidos.length === 1 ? "Un indicador marcado ya se trabajó" : `${repetidos.length} indicadores marcados ya se trabajaron`} con este curso: en lenguas el currículo va en espiral y se puede volver a ellos. DocenteOS pone delante los menos trabajados y los de hace más tiempo; cámbialos si quieres.`);
   }
   return { general, porCompetencia };
+};
+
+/**
+ * Para generar: quita las competencias elegidas que no corresponden al tema (ningún indicador encaja) y que el docente
+ * dejó sin indicadores marcados, también de las «Competencias Fundamentales» del formulario. Así el documento no
+ * declara una competencia que no evalúa (César, 2026-12-01). No bloquea Generar. Si el docente marcó a mano un
+ * indicador de esa competencia, se respeta. Si quitarlas dejara la unidad sin competencias, no se quita ninguna.
+ * @returns {{datos: object, quitadas: string[]}} quitadas = nombres de las competencias quitadas.
+ */
+export const sinCompetenciasQueNoCorresponden = ({ datos = {}, mallaPayload } = {}) => {
+  let estructura = null;
+  try { estructura = mallaPayload ? resolverIndicadoresEstructurados(mallaPayload) : null; } catch { estructura = null; }
+  if (!estructura?.indicadores?.length) return { datos, quitadas: [] };
+  const pm = { ...PLAN_MAESTRO_INICIAL, ...(datos.planMaestro || {}) };
+  const elegidas = pm.competenciasElegidas || [];
+  const marcadas = new Set((pm.indicadoresElegidos || []).map((id) => estructura.indicadores.find((i) => i.id === id)?.competenciaId));
+  const quitar = competenciasSinEncaje({
+    indicadores: estructura.indicadores, competenciasIds: elegidas, temas: temasDeLaUnidad(datos), tabla: tablaFuncionesDe(datos),
+  }).filter((cid) => !marcadas.has(cid));
+  if (!quitar.length || quitar.length === elegidas.length) return { datos, quitadas: [] };
+  const competencias = competenciasDeMalla(mallaPayload, estructura.indicadores);
+  const quitadas = competencias.filter((c) => quitar.includes(c.id));
+  const fundamentales = (datos.competenciasFundamentalesSeleccionadas || [])
+    .filter((n) => !competenciasDelFormulario(quitadas, [n]).length);
+  return {
+    datos: {
+      ...datos,
+      planMaestro: { ...pm, competenciasElegidas: elegidas.filter((c) => !quitar.includes(c)) },
+      ...(Array.isArray(datos.competenciasFundamentalesSeleccionadas) ? { competenciasFundamentalesSeleccionadas: fundamentales } : {}),
+    },
+    quitadas: quitadas.map((c) => c.nombre),
+  };
 };
 
 const nombreComp = (t) => String(t || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z ]+/g, " ").trim();

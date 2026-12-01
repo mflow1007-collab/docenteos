@@ -24,7 +24,7 @@ import {
 } from "./curriculumCombinacionService.js";
 import { escHtml, escProfundo, markdownLigeroSeguro, cursivaMarkdownSegura } from "../utils/html.js";
 import { logCaidaBaseCurricular, logFaseRedaccionFallida } from "./ai/usage.js";
-import { prepararPlanMaestroGeneracion, armarEntradaPlanMaestro, historialNormalizado, textoHistorialIndicador } from "./vistaPreviaPlanMaestroService.js";
+import { prepararPlanMaestroGeneracion, armarEntradaPlanMaestro, historialNormalizado, textoHistorialIndicador, sinCompetenciasQueNoCorresponden } from "./vistaPreviaPlanMaestroService.js";
 import { vincularInstrumentosConClases, conGuiaEnTextos, fasesDeActividades, conReemplazos, focoDeFila, minutosInicioPresentacion, diagnosticoDeFases, titulosParecidos, titulosSimilares, alcanceDeSituacion, semillaVigente, asuntoDeLectura, sinEquiposEnModelo, sinEquiposEnTodo, tituloConLaFuncion, conConcordanciaEnTitulo, adaptacionSinTecnologia, adaptacionesNEAEDelMenu, avisoAudienciaMultiple, conObservacionesFijas, sinEstrategiasAjenas, sinEncuestaSiNoHay, recursosSinTruncar, conNivelSatisfactorio, tituloDeClase, titulosDeTareas, sinLugaresEnClase, armarMapaClases, ponerSecuencias, fallosQueDetienen, planDesdeMapa, conFichaDeUnidad, ambienteDeMapa, evaluacionDeFila, EVALUACION_CIERRE_MAPA, EVALUACION_INICIO_MAPA, humanosDeFila, muestraDeAudiencia, tituloCorto, tituloConSeccionTrabajada, didacticosDeFila, conFirmas, inicioPresentacion, minutosPorTarea, sinEquipos, sinGrabado, conTitulosCorregidos, necesitaLugares, ampliacionSinLugares, minutosConDiagnostico, INICIO_PRIMERA_CLASE, organizadorDesdeMapa, checklistDesdeMapa } from "./mapaClasesService.js";
 import { versionDeBuild } from "../utils/buildInfo.js";
 import { ALCANCE_POR_SEMILLA, ASUNTO_LECTURA_POR_SEMILLA, ASUNTO_LECTURA_GENERAL, FUENTE_POR_SEMILLA, NOMBRE_MODELO_POR_SEMILLA, NOMBRE_MODELO_GENERAL, RETROALIMENTACION_SEGUNDA_CLASE } from "../data/tareasPorTipoTrabajo.js";
@@ -5756,7 +5756,7 @@ export const generarUnidadAprendizaje = async (datosFormulario) => {
 
   const ejes = getEjesTematicos(claveContenido);
   const compFundBase = COMPETENCIAS_FUND_POR_AREA[claveContenido] || ["Comunicativa", "Pensamiento Lógico, Creativo y Crítico"];
-  const compFundEf = competenciasFundamentalesSeleccionadas.length > 0
+  let compFundEf = competenciasFundamentalesSeleccionadas.length > 0
     ? competenciasFundamentalesSeleccionadas
     : compFundBase;
 
@@ -5779,6 +5779,15 @@ export const generarUnidadAprendizaje = async (datosFormulario) => {
     );
   }
   const mallaPayload    = curricularDoc.payload || {};
+  // Plan maestro: una competencia elegida que no corresponde al tema (ningún indicador encaja) y sin indicadores
+  // marcados no sale en el documento ni en el plan (César, 2026-12-01). No bloquea; el administrador lo ve.
+  const filtroCompetencias = sinCompetenciasQueNoCorresponden({ datos, mallaPayload });
+  const datosPlanMaestro = filtroCompetencias.datos;
+  if (filtroCompetencias.quitadas.length && competenciasFundamentalesSeleccionadas.length > 0) {
+    compFundEf = datosPlanMaestro.competenciasFundamentalesSeleccionadas?.length
+      ? datosPlanMaestro.competenciasFundamentalesSeleccionadas
+      : compFundEf;
+  }
 
   // Trazabilidad: qué doc de malla se cargó realmente (para triaje en consola)
   const versionMalla = curricularDoc.schemaVersion || mallaPayload.schemaVersion || "desconocida";
@@ -5874,9 +5883,9 @@ export const generarUnidadAprendizaje = async (datosFormulario) => {
   // estructurados) es obligatoria y manda: situación, estrategia, secciones y
   // fases salen de datos.planMaestro; ya no se usan seleccionarEstrategiaPorSituacion
   // ni construirSituacionNarrativa. En las demás asignaturas se genera como antes.
-  const avisosPlanMaestro = [];
+  const avisosPlanMaestro = filtroCompetencias.quitadas.map((nombre) => `⚠ Competencia «${nombre}»: ningún indicador encaja con el tema y no tenía indicadores marcados; no sale en el documento.`);
   const prepPlanMaestro = prepararPlanMaestroGeneracion({
-    datos,
+    datos: datosPlanMaestro,
     mallaPayload,
     horario: { semanas: numSemanas, diasClase: diasClaseFinal, horasPorDia: horasPorDiaEf },
   });
@@ -5890,7 +5899,7 @@ export const generarUnidadAprendizaje = async (datosFormulario) => {
     estrategiaEf = prepPlanMaestro.plan.estrategia.nombre;
     situacion = prepPlanMaestro.situacionTexto;
     const conMapa = prepararMapaClases({
-      datos, mallaPayload, asignatura: datos.asignatura || claveContenido, numSemanas,
+      datos: datosPlanMaestro, mallaPayload, asignatura: datos.asignatura || claveContenido, numSemanas,
       diasClase: diasClaseFinal, horasPorDia: horasPorDiaEf, duracionMin: duracionHoraClase,
     });
     // Plan maestro sin mapa de clases: también es el motor anterior para las clases; el administrador ve por qué.
