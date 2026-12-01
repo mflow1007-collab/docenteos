@@ -329,8 +329,10 @@ export const planMaestroSinTocar = (planMaestro) => {
  */
 // ─── Indicadores por tema (César, 2026-11-16) ────────────────────────────────
 // Un indicador encaja con el tema si las funciones que nombra son funciones del tema (tabla de funciones por tema,
-// aprobada por César); si no nombra ninguna función, es general y vale para cualquier tema. Los ya trabajados en
-// planes anteriores del mismo grado y asignatura no se eligen por defecto. BORRADOR de la relación: César la valida.
+// aprobada por César); si no nombra ninguna función, es general y vale para cualquier tema. BORRADOR de la relación:
+// César la valida.
+// Ya trabajados (César, 2026-12-01): son información, no exclusión. En lenguas el currículo va en espiral; entre los
+// que encajan van delante los menos trabajados con el curso y, a igual número de veces, los más antiguos.
 const textoNormal = (t) => String(t || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
 /** Tabla de funciones por tema del grado y asignatura de la unidad, o null si no hay. */
 export const tablaFuncionesDe = ({ grado = "", asignatura = "" } = {}) => {
@@ -338,9 +340,12 @@ export const tablaFuncionesDe = ({ grado = "", asignatura = "" } = {}) => {
   const a = /ingl/i.test(asignatura) ? "ingles" : /franc/i.test(asignatura) ? "frances" : "";
   return (a && g && FUNCIONES_POR_TEMA[`${a}-${g}`]) || null;
 };
-/** Cuánto encaja un indicador con los temas: 0 no encaja, 1 general, más de 2 nombra funciones del tema. */
+/** Cuánto encaja un indicador con los temas: 0 no encaja, 1 general (o tema fuera de la tabla), más de 2 nombra funciones del tema. */
 export const encajeConTema = (indicador, temas = [], tabla = null) => {
   if (!tabla) return 1;
+  // Tema que no está en la tabla (p. ej. un título propio como «Free Time and Hobbies»): no se sabe qué funciones
+  // trabaja, así que ningún indicador se descarta por el tema (neutral, como sin tabla).
+  if (!temas.some((t) => tabla.temas[t])) return 1;
   const texto = textoNormal(JSON.stringify([indicador?.tronco, indicador?.listas, indicador?.entre, indicador?.cierre]));
   const funciones = tabla.funciones.filter((f) => f.patron.test(texto));
   if (!funciones.length) return 1;
@@ -348,34 +353,88 @@ export const encajeConTema = (indicador, temas = [], tabla = null) => {
   const propias = funciones.filter((f) => delTema.has(f.nombre)).length;
   return propias ? 2 + propias / funciones.length : 0;
 };
-/**
- * Indicadores que DocenteOS marca por defecto: de las competencias elegidas, los que encajan con el tema y no se han
- * trabajado, al menos uno por competencia y en total los que caben (3, lo que soportan las clases sumativas de una
- * unidad corta). Los demás quedan visibles para que el docente los marque.
- */
-export const indicadoresSugeridos = ({ indicadores = [], competenciasIds = [], temas = [], tabla = null, trabajados = [], tope = 3 } = {}) => {
-  const usados = new Set((trabajados || []).map((c) => String(c).toUpperCase()));
-  const limite = Math.max(tope, competenciasIds.length);
-  const porCompetencia = competenciasIds.map((cid) => indicadores
-    .filter((i) => i.competenciaId === cid && !usados.has(String(i.id).toUpperCase()))
-    .map((i, k) => ({ id: i.id, s: encajeConTema(i, temas, tabla), k }))
-    .filter((x) => x.s > 0)
-    .sort((a, b) => b.s - a.s || a.k - b.k)
-    .map((x) => x.id));
+// Reparte por rondas: el primero de cada competencia, luego el segundo… hasta el límite.
+const porRondas = (listas, limite) => {
   const elegidos = [];
   for (let ronda = 0; elegidos.length < limite; ronda += 1) {
     const antes = elegidos.length;
-    porCompetencia.forEach((lista) => { if (lista[ronda] && elegidos.length < limite) elegidos.push(lista[ronda]); });
+    listas.forEach((lista) => { if (lista[ronda] && elegidos.length < limite) elegidos.push(lista[ronda]); });
     if (elegidos.length === antes) break;
   }
   return elegidos;
 };
+const MESES = ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"];
+/**
+ * Historial de indicadores normalizado: acepta el de obtenerHistorialIndicadores ({código: {veces, ultima}}) o una
+ * lista de códigos (cada uno, una vez y sin fecha). Devuelve un Map con los códigos en mayúsculas.
+ */
+export const historialNormalizado = (trabajados) => {
+  if (Array.isArray(trabajados)) return new Map(trabajados.map((c) => [String(c).toUpperCase(), { veces: 1, ultima: "" }]));
+  return new Map(Object.entries(trabajados || {}).map(([c, h]) => [String(c).toUpperCase(), { veces: Number(h?.veces) || 0, ultima: String(h?.ultima || "") }]));
+};
+/** «trabajado 2 veces con este curso · última: 29 nov 2026», o "" si no se ha trabajado. */
+export const textoHistorialIndicador = (h) => {
+  if (!h?.veces) return "";
+  const [y, m, d] = String(h.ultima || "").split("-").map(Number);
+  const fecha = y && m && d ? ` · última: ${d} ${MESES[m - 1]} ${y}` : "";
+  return `trabajado ${h.veces === 1 ? "1 vez" : `${h.veces} veces`} con este curso${fecha}`;
+};
+/**
+ * Indicadores que DocenteOS marca por defecto: de las competencias elegidas, los que encajan con el tema, al menos uno
+ * por competencia y en total los que caben (3, lo que soportan las clases sumativas de una unidad corta). Orden: más
+ * encaje, luego menos veces trabajados con el curso, luego los trabajados hace más tiempo, luego el de la malla. Una
+ * competencia sin ningún indicador que encaje no aporta ninguno: no corresponde al tema (no se fuerza).
+ */
+export const indicadoresSugeridos = ({ indicadores = [], competenciasIds = [], temas = [], tabla = null, trabajados = [], tope = 3 } = {}) => {
+  const historial = historialNormalizado(trabajados);
+  const de = (id) => historial.get(String(id).toUpperCase()) || { veces: 0, ultima: "" };
+  const porCompetencia = competenciasIds.map((cid) => indicadores
+    .filter((i) => i.competenciaId === cid)
+    .map((i, k) => ({ id: i.id, s: encajeConTema(i, temas, tabla), h: de(i.id), k }))
+    .filter((x) => x.s > 0)
+    .sort((a, b) => b.s - a.s || a.h.veces - b.h.veces || a.h.ultima.localeCompare(b.h.ultima) || a.k - b.k)
+    .map((x) => x.id));
+  return porRondas(porCompetencia, Math.max(tope, competenciasIds.length));
+};
+/** Competencias elegidas en las que ningún indicador encaja con el tema de la unidad. */
+export const competenciasSinEncaje = ({ indicadores = [], competenciasIds = [], temas = [], tabla = null } = {}) =>
+  competenciasIds.filter((cid) => {
+    const suyos = indicadores.filter((i) => i.competenciaId === cid);
+    return suyos.length > 0 && suyos.every((i) => encajeConTema(i, temas, tabla) === 0);
+  });
+const argsSugeridos = (pm, { indicadores = [], datos = {}, trabajados = [] } = {}) => ({
+  indicadores, competenciasIds: pm.competenciasElegidas || [], temas: temasDeLaUnidad(datos), tabla: tablaFuncionesDe(datos), trabajados,
+});
 /** Ajusta los indicadores del plan a los sugeridos para sus competencias (sin tocar las competencias). */
-export const conIndicadoresSugeridos = (pm, { indicadores = [], datos = {}, trabajados = [] } = {}) => {
-  const sugeridos = indicadoresSugeridos({ indicadores, competenciasIds: pm.competenciasElegidas || [], temas: temasDeLaUnidad(datos), tabla: tablaFuncionesDe(datos), trabajados });
-  if (!sugeridos.length) return pm;
-  const aspectos = Object.fromEntries(Object.entries(pm.aspectosElegidos || {}).filter(([id]) => sugeridos.includes(id)));
-  return { ...pm, indicadoresElegidos: sugeridos, aspectosElegidos: aspectos };
+export const conIndicadoresSugeridos = (pm, opciones = {}) => {
+  const args = argsSugeridos(pm, opciones);
+  if (!args.competenciasIds.length || !args.indicadores.length) return pm;
+  const elegidos = indicadoresSugeridos(args);
+  const aspectos = Object.fromEntries(Object.entries(pm.aspectosElegidos || {}).filter(([id]) => elegidos.includes(id)));
+  return { ...pm, indicadoresElegidos: elegidos, aspectosElegidos: aspectos };
+};
+/**
+ * Avisos de la vista previa sobre los indicadores.
+ * - porCompetencia[id]: la competencia elegida no tiene ningún indicador que encaje con el tema → no corresponde a esta
+ *   unidad; el docente debe quitarla (no se fuerza un indicador que la unidad no trabajaría).
+ * - general: hay indicadores marcados que ya se trabajaron con el curso (se informa, no se excluye).
+ * @returns {{general: string[], porCompetencia: Object<string, string>}}
+ */
+export const avisosIndicadores = (pm, opciones = {}) => {
+  const args = argsSugeridos(pm, opciones);
+  const general = [];
+  const porCompetencia = {};
+  if (!args.competenciasIds.length || !args.indicadores.length) return { general, porCompetencia };
+  const temas = args.temas.map((t) => `«${t}»`).join(" · ") || "el tema";
+  competenciasSinEncaje(args).forEach((cid) => {
+    porCompetencia[cid] = `Ningún indicador de esta competencia encaja con ${temas}: no corresponde a esta unidad. Quítala; si la dejas, la unidad diría que evalúa algo que no trabaja.`;
+  });
+  const historial = historialNormalizado(args.trabajados);
+  const repetidos = (pm.indicadoresElegidos || []).filter((id) => historial.get(String(id).toUpperCase())?.veces > 0);
+  if (repetidos.length) {
+    general.push(`${repetidos.length === 1 ? "Un indicador marcado ya se trabajó" : `${repetidos.length} indicadores marcados ya se trabajaron`} con este curso: en lenguas el currículo va en espiral y se puede volver a ellos. DocenteOS pone delante los menos trabajados y los de hace más tiempo; cámbialos si quieres.`);
+  }
+  return { general, porCompetencia };
 };
 
 const nombreComp = (t) => String(t || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z ]+/g, " ").trim();

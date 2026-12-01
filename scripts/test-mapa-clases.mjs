@@ -1454,9 +1454,10 @@ check("indicadores por tema y ya trabajados (César, 2026-11-16)", () => {
   assert(encajeConTema(i16, ["Escuela y educación"], tabla) > 1, "I16 encaja con Escuela");
   const dos = indicadoresSugeridos({ indicadores: inds, competenciasIds: ["ING-2-C01", "ING-2-C05"], temas: ["Escuela y educación"], tabla });
   assert(dos.length <= 3 && dos.some((id) => id.startsWith("ING-2-I0")) && dos.some((id) => ["ING-2-I13", "ING-2-I14", "ING-2-I15"].includes(id)), `al menos uno por competencia y caben: ${dos}`);
-  const sinUsados = indicadoresSugeridos({ indicadores: inds, competenciasIds: ["ING-2-C01"], temas: ["Escuela y educación"], tabla, trabajados: ["ING-2-I01"] });
-  assert(!sinUsados.includes("ING-2-I01"), `el trabajado no se marca: ${sinUsados}`);
-  igual(indicadoresSugeridos({ indicadores: inds, competenciasIds: ["ING-2-C01"], temas: ["Escuela y educación"], tabla, trabajados: ["ING-2-I01", "ING-2-I02", "ING-2-I03"] }).length, 0, "todos trabajados: ninguno (la vista previa avisa)");
+  // Ya trabajado es información, no exclusión (César, 2026-12-01): ordena, no quita.
+  const conUsados = indicadoresSugeridos({ indicadores: inds, competenciasIds: ["ING-2-C01"], temas: ["Escuela y educación"], tabla, trabajados: ["ING-2-I01"], tope: 3 });
+  assert(conUsados.includes("ING-2-I01") && conUsados.length === 3, `el trabajado sigue disponible: ${conUsados}`);
+  igual(indicadoresSugeridos({ indicadores: inds, competenciasIds: ["ING-2-C01"], temas: ["Escuela y educación"], tabla, trabajados: ["ING-2-I01", "ING-2-I02", "ING-2-I03"] }).length, 3, "todos trabajados: siguen los 3 (la Comunicativa no se vacía)");
   const comps = competenciasDeMalla(malla2, inds);
   const pre = prellenarPM({ datos: { titulo: "Escuela y educación", grado: "2do Secundaria", asignatura: "Inglés", competenciasFundamentalesSeleccionadas: ["Comunicativa", "Científica y Tecnológica"] }, indicadores: inds, competencias: comps });
   igual(pre.planMaestro.competenciasElegidas.join(), "ING-2-C01,ING-2-C05", "las dos competencias marcadas");

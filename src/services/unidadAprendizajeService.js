@@ -24,7 +24,7 @@ import {
 } from "./curriculumCombinacionService.js";
 import { escHtml, escProfundo, markdownLigeroSeguro, cursivaMarkdownSegura } from "../utils/html.js";
 import { logCaidaBaseCurricular, logFaseRedaccionFallida } from "./ai/usage.js";
-import { prepararPlanMaestroGeneracion, armarEntradaPlanMaestro } from "./vistaPreviaPlanMaestroService.js";
+import { prepararPlanMaestroGeneracion, armarEntradaPlanMaestro, historialNormalizado, textoHistorialIndicador } from "./vistaPreviaPlanMaestroService.js";
 import { vincularInstrumentosConClases, conGuiaEnTextos, fasesDeActividades, conReemplazos, focoDeFila, minutosInicioPresentacion, diagnosticoDeFases, titulosParecidos, titulosSimilares, alcanceDeSituacion, semillaVigente, asuntoDeLectura, sinEquiposEnModelo, sinEquiposEnTodo, tituloConLaFuncion, conConcordanciaEnTitulo, adaptacionSinTecnologia, adaptacionesNEAEDelMenu, avisoAudienciaMultiple, conObservacionesFijas, sinEstrategiasAjenas, sinEncuestaSiNoHay, recursosSinTruncar, conNivelSatisfactorio, tituloDeClase, titulosDeTareas, sinLugaresEnClase, armarMapaClases, ponerSecuencias, fallosQueDetienen, planDesdeMapa, conFichaDeUnidad, ambienteDeMapa, evaluacionDeFila, EVALUACION_CIERRE_MAPA, EVALUACION_INICIO_MAPA, humanosDeFila, muestraDeAudiencia, tituloCorto, tituloConSeccionTrabajada, didacticosDeFila, conFirmas, inicioPresentacion, minutosPorTarea, sinEquipos, sinGrabado, conTitulosCorregidos, necesitaLugares, ampliacionSinLugares, minutosConDiagnostico, INICIO_PRIMERA_CLASE, organizadorDesdeMapa, checklistDesdeMapa } from "./mapaClasesService.js";
 import { versionDeBuild } from "../utils/buildInfo.js";
 import { ALCANCE_POR_SEMILLA, ASUNTO_LECTURA_POR_SEMILLA, ASUNTO_LECTURA_GENERAL, FUENTE_POR_SEMILLA, NOMBRE_MODELO_POR_SEMILLA, NOMBRE_MODELO_GENERAL, RETROALIMENTACION_SEGUNDA_CLASE } from "../data/tareasPorTipoTrabajo.js";
@@ -3764,8 +3764,11 @@ const enriquecerIndicadoresCurriculares = (detalle = [], codigosActuales = new S
 // indicador elegido guarda sus trozos (indicador COMPLETO con los aspectos
 // elegidos marcados, para la plantilla) y su recorte (para el registro). Las
 // competencias llevan `elegidaPlan`. Sin plan, el detalle queda igual.
-const marcarIndicadoresPlan = (detalle = [], rutaPlanMaestro = null) => {
+// Unidad con plan maestro: «trabajado antes» es información, no tachado (César, 2026-12-01). Cada indicador lleva
+// cuántas veces y cuándo se trabajó con el curso (historialAntes); el motor anterior sigue con su tachado.
+const marcarIndicadoresPlan = (detalle = [], rutaPlanMaestro = null, historialAntes = {}) => {
   if (!rutaPlanMaestro?.plan) return detalle;
+  const historial = historialNormalizado(historialAntes);
   const { plan, estructura } = rutaPlanMaestro;
   const elegidos = new Map(plan.fases.flatMap((f) => f.indicadores || []).map((ind) => [ind.id, ind.aspectosElegidos || []]));
   const compsElegidas = new Set((plan.competencias || []).filter((c) => c.elegida).map((c) => c.id));
@@ -3777,10 +3780,12 @@ const marcarIndicadoresPlan = (detalle = [], rutaPlanMaestro = null) => {
       if (typeof ind === "string") return ind;
       const elegido = elegidos.has(ind.codigo);
       const base = porId.get(ind.codigo);
-      if (!elegido || !base) return { ...ind, aplicaTemaActual: elegido };
+      const h = historial.get(normalizarCodigoIndicador(ind.codigo));
+      const conHistorial = { ...ind, trabajadoAntes: false, historialAntes: h?.veces ? { veces: h.veces, ultima: h.ultima } : null };
+      if (!elegido || !base) return { ...conHistorial, aplicaTemaActual: elegido };
       const aspectos = elegidos.get(ind.codigo);
       return {
-        ...ind,
+        ...conHistorial,
         aplicaTemaActual: true,
         segmentos: segmentarIndicador(base, aspectos),
         recorte: recortarIndicador(base, aspectos),
@@ -5618,10 +5623,38 @@ export const debeUsarMapaClases = ({ datos = {}, asignatura = "" } = {}) => {
   return !(pm.unir?.length || Object.keys(pm.subdividir || {}).length || pm.sesionesPorFase);
 };
 
+// El mismo mapa para la generación y para la vista previa.
+const armarMapaDeLaUnidad = (entrada, { datos, duracionMin }) => armarMapaClases({ ...entrada, textoSituacion: JSON.stringify(datos.planMaestro?.situacion || {}), duracionMin, modalidadVisita: datos.planMaestro?.modalidadVisita || "" });
+
+/**
+ * Fallos del mapa que detendrían la generación, para mostrarlos en la vista previa antes de pulsar Generar.
+ * Arma el mismo mapa que prepararMapaClases (con la ficha de la unidad, como generarUnidadAprendizaje). Lo que
+ * impide armar el plan maestro ya lo muestra la vista previa: aquí no se repite.
+ * @returns {string[]} vacío si no hay mapa de clases o si cabe.
+ */
+export const fallosMapaAntesDeGenerar = ({ datos = {}, mallaPayload, numSemanas, diasClase, horasPorDia, duracionMin = 45 } = {}) => {
+  const conFicha = conFichaDeUnidad(datos);
+  if (!debeUsarMapaClases({ datos: conFicha, asignatura: conFicha.asignatura })) return [];
+  let entrada;
+  try {
+    // Horario normalizado como en generarUnidadAprendizaje.
+    const dias = DIAS_ORDEN.filter((d) => (diasClase || []).includes(d));
+    ({ entrada } = armarEntradaPlanMaestro({ datos: { ...conFicha, numSemanas, diasClase: dias.length ? dias : ["Lunes", "Martes", "Miércoles"], horasPorDia: Math.max(1, horasPorDia || 1) }, mallaPayload }));
+  } catch {
+    return [];
+  }
+  if (!entrada) return [];
+  try {
+    return fallosQueDetienen(armarMapaDeLaUnidad(entrada, { datos: conFicha, duracionMin }));
+  } catch (e) {
+    return [e.message];
+  }
+};
+
 export const prepararMapaClases = ({ datos, mallaPayload, asignatura, numSemanas, diasClase, horasPorDia, duracionMin }) => {
   if (!debeUsarMapaClases({ datos, asignatura })) return null;
   const { entrada } = armarEntradaPlanMaestro({ datos: { ...datos, numSemanas, diasClase, horasPorDia }, mallaPayload });
-  const mapa = armarMapaClases({ ...entrada, textoSituacion: JSON.stringify(datos.planMaestro?.situacion || {}), duracionMin, modalidadVisita: datos.planMaestro?.modalidadVisita || "" });
+  const mapa = armarMapaDeLaUnidad(entrada, { datos, duracionMin });
   // Fallo del mapa: se detiene aquí, sin pagar ninguna llamada a la IA.
   const fallos = fallosQueDetienen(mapa);
   if (fallos.length) throw new Error(`Mapa de clases: la unidad no se puede armar: ${fallos.join("; ")}.`);
@@ -5668,6 +5701,8 @@ export const generarUnidadAprendizaje = async (datosFormulario) => {
     competenciasFundamentalesSeleccionadas = [],
     temasSeleccionados = [],
     indicadoresTrabajadosAntes = [],
+    // { código: { veces, ultima } } del curso (solo lo usa la ruta del plan maestro).
+    historialIndicadoresAntes = {},
     // Punto de partida del grupo: texto opcional del docente y las dos fuentes
     // de indicadores débiles: diagnóstico [{codigo, descripcion}] y evaluaciones
     // (códigos). avisosDatosGrupo = lo que falte, solo para el administrador.
@@ -6150,7 +6185,7 @@ export const generarUnidadAprendizaje = async (datosFormulario) => {
     detalleTemprano,
     indicadoresActuales,
     indicadoresPrevios,
-  ), rutaPlanMaestro);
+  ), rutaPlanMaestro, historialIndicadoresAntes);
   const indicadoresDetalle = competenciasDetalleEnriquecidas.flatMap((c) => c.indicadores || [])
     .filter((i) => typeof i === "object");
   const codigosDiagnosticoNorm = new Set(debilesDiagnostico.codigos.map(normalizarCodigoIndicador));
@@ -7225,7 +7260,9 @@ export const formatearUnidadHTML = (unidad, logoUrl = "", { pieAdmin = "" } = {}
         <div style="margin:0 0 7pt;padding:5pt 7pt;border:1px solid #cbd5e1;background:#f8fafc;font-size:9.5pt">
           <strong>● A trabajar en esta unidad</strong>
           ${conPlan ? `<span style="margin-left:12pt"><span style="${estiloAspecto}">aspecto elegido</span></span>` : ''}
-          <span style="margin-left:12pt;text-decoration:line-through;opacity:.72">● Trabajado anteriormente</span>
+          ${conPlan
+            ? '<span style="margin-left:12pt;color:#475569">● Trabajado antes con este curso (veces y última fecha)</span>'
+            : '<span style="margin-left:12pt;text-decoration:line-through;opacity:.72">● Trabajado anteriormente</span>'}
           <span style="margin-left:12pt">● Pendiente o disponible</span>
         </div>`;
       // Indicador puede ser string (unidades guardadas legacy) u objeto
@@ -7235,6 +7272,11 @@ export const formatearUnidadHTML = (unidad, logoUrl = "", { pieAdmin = "" } = {}
       //  · YA trabajado antes  → TACHADO (constancia de lo cubierto)
       //  · no aplica           → texto NORMAL (código incluido, sin negrita)
       // La tabla siempre muestra los 21; solo cambia el formato de cada uno.
+      // Plan maestro: cuántas veces y cuándo se trabajó con el curso, sin tachar (César, 2026-12-01).
+      const notaHistorial = (ind) => {
+        const texto = textoHistorialIndicador(ind?.historialAntes);
+        return texto ? ` <em style="color:#475569;font-weight:400">(${escHtml(texto)})</em>` : '';
+      };
       const indicadorHtml = (ind) => {
         if (typeof ind === 'string') return escHtml(ind);
         if (Array.isArray(ind?.segmentos) && ind.segmentos.some((t) => t.elegido)) {
@@ -7245,7 +7287,7 @@ export const formatearUnidadHTML = (unidad, logoUrl = "", { pieAdmin = "" } = {}
           const texto = ind.segmentos
             .map((t) => (t.elegido ? `<span style="${estiloAspecto}">${escHtml(t.texto)}</span>` : escHtml(t.texto)))
             .join('');
-          return `<span style="${estiloBloque}">${ind.codigo ? `<strong>${escHtml(ind.codigo)}</strong> — ` : ''}${texto}</span>`;
+          return `<span style="${estiloBloque}">${ind.codigo ? `<strong>${escHtml(ind.codigo)}</strong> — ` : ''}${texto}${notaHistorial(ind)}</span>`;
         }
         const estilo = [
           ind?.aplicaTemaActual ? 'display:block;font-weight:700;background:#dbeafe;border-left:4px solid #1d4ed8;padding:4px 6px;color:#172554' : '',
@@ -7258,7 +7300,7 @@ export const formatearUnidadHTML = (unidad, logoUrl = "", { pieAdmin = "" } = {}
         const cod = ind?.codigo
           ? (ind?.aplicaTemaActual ? `<strong>${escHtml(ind.codigo)}</strong> — ` : `${escHtml(ind.codigo)} — `)
           : '';
-        return `${abrir}${cod}${escHtml(ind?.descripcion || '')}${cerrar}`;
+        return `${abrir}${cod}${escHtml(ind?.descripcion || '')}${notaHistorial(ind)}${cerrar}`;
       };
       // Criterios de evaluación (paso 7): tercera columna solo si la unidad los
       // trae; en negrita los de las competencias que trabaja la unidad.

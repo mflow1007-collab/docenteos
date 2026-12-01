@@ -8,7 +8,7 @@ import { conReanudacion } from "../services/reanudacionGeneracion.js";
 import { pieDeVersion } from "../utils/buildInfo.js";
 import { auth, consultarCupoGrado, reservarCupoGrado, consultarTemaEnHistorial, registrarTemaEnHistorial } from "../firebase";
 import { esUsuarioDocenteOS } from "../utils/permisos.js";
-import { guardarPlanificacionConHilo, obtenerIndicadoresTrabajadosPrevios } from "../services/planificacionDataService.js";
+import { guardarPlanificacionConHilo, obtenerHistorialIndicadores } from "../services/planificacionDataService.js";
 import { obtenerIndicadoresDebiles } from "../services/avanceCurricularService.js";
 import { datosDiagnosticoParaGenerar } from "../services/diagnosticoIntegrationService.js";
 import { applyAuditAction } from "../services/auditAcciones.js";
@@ -132,15 +132,17 @@ export function useUnidadAprendizaje() {
         usarCredito,
       });
       if (temaUnidad) await registrarTemaEnHistorial(temaUnidad);
-      // Indicadores ya trabajados en planes anteriores del mismo curso (grado +
-      // sección) y asignatura → se muestran TACHADOS en el nuevo plan (el docente
-      // igual puede re-elegirlos). No es fatal si falla la lectura del historial.
-      let indicadoresTrabajadosAntes = [];
+      // Historial de indicadores en planes anteriores del mismo curso (grado +
+      // sección) y asignatura: cuántas veces y cuándo. Con plan maestro es solo
+      // información; el motor anterior usa los códigos para tachar (sin cambios).
+      // No es fatal si falla la lectura del historial.
+      let historialIndicadoresAntes = {};
       try {
-        indicadoresTrabajadosAntes = await obtenerIndicadoresTrabajadosPrevios(
+        historialIndicadoresAntes = await obtenerHistorialIndicadores(
           unidadDatos.grado, unidadDatos.asignatura, { seccion: unidadDatos.seccion },
         );
-      } catch { /* sin historial, se genera sin tachados */ }
+      } catch { /* sin historial, se genera sin él */ }
+      const indicadoresTrabajadosAntes = Object.keys(historialIndicadoresAntes || {});
       // Indicadores (REFORZAR): el DIAGNÓSTICO de inicio de año (punto de partida,
       // nivel real del grupo) + Fase 9 (logro bajo el umbral en evaluaciones del
       // curso). El generador las mezcla al comprobar los códigos contra la malla.
@@ -170,6 +172,7 @@ export function useUnidadAprendizaje() {
         run: ({ setProgress }) => conReanudacion(() => generarUnidadAprendizaje({
           ...unidadDatos,
           indicadoresTrabajadosAntes,
+          historialIndicadoresAntes,
           indicadoresDebilesDiagnostico: debilesDiag,
           indicadoresDebilesEvaluaciones: debilesEval,
           avisosDatosGrupo,
