@@ -91,7 +91,7 @@ await check("estado del cálculo: cargando, error (malla, sin malla, resultados)
   assert.equal(estadoCalculoCF({ cursoId: "c", mallaEstado: "cargando" }).estado, "cargando");
   assert.equal(estadoCalculoCF({ cursoId: "c", mallaEstado: "ok", resultados: { cursoId: "", lista: [], error: "" } }).estado, "cargando");
   assert.equal(estadoCalculoCF({ cursoId: "c", mallaEstado: "error" }).estado, "error");
-  assert.equal(estadoCalculoCF({ cursoId: "c", mallaEstado: "sin_malla" }).estado, "error");
+  assert.equal(estadoCalculoCF({ cursoId: "c", mallaEstado: "sin_malla" }).estado, "listo"); // 2026-12-01: sin malla = listo sin celdas
   const r = estadoCalculoCF({ cursoId: "c", mallaEstado: "ok", resultados: { cursoId: "c", lista: [], error: "offline" } });
   assert.equal(r.estado, "error"); assert.match(r.motivo, /resultados/);
   // Un error de OTRO curso no cuenta
@@ -109,6 +109,16 @@ await check("lectura del hilo fallida → «error» con su motivo, aunque el cá
     const g = notasCalculadas(notas, { registro, celdas: {}, estadoCalculo: r.estado });
     assert.deepEqual(p2(g), p2(notas), id);
   }
+});
+
+await check("curso sin malla: «listo» sin celdas automáticas; guarda las notas a mano y conserva las automáticas", () => {
+  const r = estadoCalculoCF({ cursoId: "c", mallaEstado: "sin_malla" });
+  assert.deepEqual(r, { estado: "listo", motivo: "", sinMalla: true });
+  const conAuto = { competencias: [{ periodos: [{ p: "", rp: "" }, auto(81.5), { p: "", rp: "" }, { p: "", rp: "" }] }] };
+  const editada = editarCelda(notasCalculadas(conAuto, { registro, estadoCalculo: r.estado, sinMalla: true }), { registro, columna: 0, periodo: 0, campo: "p", valor: "75" });
+  const g = notasCalculadas(editada, { registro, celdas: {}, estadoCalculo: r.estado, sinMalla: true });
+  assert.equal(g.competencias[0].periodos[0].p, "75");
+  assert.equal(g.competencias[0].periodos[1].p, 81.5);
 });
 
 await check("cargando / error: lo que se guarda conserva las celdas automáticas (nunca \"\" ni null encima)", () => {
@@ -151,6 +161,16 @@ await check("cargando / error: el expediente no se escribe (ni vacío ni con el 
     assert.deepEqual(r.pendientes, ["felix", "bruno"]);
   }
   assert.equal(JSON.stringify([...globalThis.__store]), antes);
+});
+
+await check("curso sin malla: el expediente se escribe con las notas a mano", async () => {
+  globalThis.__store.clear();
+  const manual = { competencias: [{ periodos: [{ p: "", rp: "" }, { p: "75", rp: "", ajusteManual: true }, { p: "", rp: "" }, { p: "", rp: "" }] }] };
+  const r = await escribirExpedienteConLimite({ ...base, estudiantes: [{ id: "m", nombre: "Manual" }], notasEstudiantes: { m: manual }, estadoCalculo: estadoCalculoCF({ cursoId: "c", mallaEstado: "sin_malla" }).estado });
+  assert.equal(r.estado, "ok");
+  const e = globalThis.__store.get(rutaExp("m"));
+  assert.equal(e.promedio, 75);
+  assert.equal(e.evaluaciones[0].calificacion, "75%");
 });
 
 await check("listo: el expediente se escribe con la final del período (Félix 60,755 con RP 50 → En riesgo, C.F. 61)", async () => {

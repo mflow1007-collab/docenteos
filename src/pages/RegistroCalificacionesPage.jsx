@@ -507,10 +507,10 @@ function RegistroPage({
       const guardadas = notasEstudiantes[id];
       const celdas = calculoCF?.celdas?.[id] || {};
       if (!guardadas && !Object.keys(celdas).length) continue;
-      salida[id] = notasCalculadas(guardadas, { registro: registroColumnas, celdas, estadoCalculo: estadoCF.estado });
+      salida[id] = notasCalculadas(guardadas, { registro: registroColumnas, celdas, estadoCalculo: estadoCF.estado, sinMalla: Boolean(estadoCF.sinMalla) });
     }
     return salida;
-  }, [notasEstudiantes, calculoCF, registroColumnas, estadoCF.estado]);
+  }, [notasEstudiantes, calculoCF, registroColumnas, estadoCF.estado, estadoCF.sinMalla]);
   const notasVista = useMemo(
     () => Object.fromEntries(Object.entries(notasGuardables).map(([id, notas]) => [id, vistaEnColumnas(notas, registroColumnas)])),
     [notasGuardables, registroColumnas]
