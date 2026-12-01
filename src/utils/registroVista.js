@@ -47,7 +47,10 @@ export const notasPorCompetencia = (notas, registro) => {
  * «listo». Solo con «listo» se escriben las celdas automáticas y el expediente
  * (2026-12-01: guardar antes de que cargue el cálculo las vaciaba). PURO.
  */
-export const estadoCalculoCF = ({ cursoId = "", mallaEstado = "cargando", resultados = null, calculoListo = false } = {}) => {
+export const estadoCalculoCF = ({ cursoId = "", mallaEstado = "cargando", resultados = null, hilo = null, calculoListo = false } = {}) => {
+  // Una lectura del hilo fallida (aspectos, notas por indicador, instrumentos)
+  // es «error» aunque haya cálculo: con ella el mapa de celdas sale vacío
+  if (hilo && String(hilo.cursoId) === String(cursoId) && hilo.motivo) return { estado: "error", motivo: hilo.motivo };
   if (calculoListo) return { estado: "listo", motivo: "" };
   if (mallaEstado === "error") return { estado: "error", motivo: "no se pudo leer la malla del curso" };
   if (mallaEstado === "sin_malla") return { estado: "error", motivo: "el curso no tiene malla oficial" };

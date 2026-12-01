@@ -99,6 +99,18 @@ await check("estado del cálculo: cargando, error (malla, sin malla, resultados)
   assert.equal(estadoCalculoCF({ cursoId: "c", mallaEstado: "ok", calculoListo: true }).estado, "listo");
 });
 
+await check("lectura del hilo fallida → «error» con su motivo, aunque el cálculo dijera listo; y las celdas automáticas intactas", () => {
+  const hilo = { cursoId: "c", motivo: "no se pudieron leer: notas por indicador" };
+  const r = estadoCalculoCF({ cursoId: "c", mallaEstado: "ok", resultados: { cursoId: "c", error: "" }, hilo, calculoListo: true });
+  assert.equal(r.estado, "error"); assert.match(r.motivo, /notas por indicador/);
+  // El fallo de OTRO curso no cuenta
+  assert.equal(estadoCalculoCF({ cursoId: "c", mallaEstado: "ok", hilo: { cursoId: "x", motivo: "y" }, calculoListo: true }).estado, "listo");
+  for (const [id, notas] of Object.entries(guardadas)) {
+    const g = notasCalculadas(notas, { registro, celdas: {}, estadoCalculo: r.estado });
+    assert.deepEqual(p2(g), p2(notas), id);
+  }
+});
+
 await check("cargando / error: lo que se guarda conserva las celdas automáticas (nunca \"\" ni null encima)", () => {
   for (const estadoCalculo of ["cargando", "error"]) {
     for (const [id, notas] of Object.entries(guardadas)) {

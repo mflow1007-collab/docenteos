@@ -367,6 +367,9 @@ function RegistroPage({
   // F7 — C.F. desde las notas por indicador: listo = cursoId ya cargado
   const [registroListo, setRegistroListo] = useState("");
   const [hiloListo, setHiloListo] = useState("");
+  // Lecturas del hilo que fallaron (aspectos, notas por indicador, instrumentos):
+  // sin ellas el mapa de celdas sale vacío y vaciaría las celdas automáticas
+  const [errorHilo, setErrorHilo] = useState({ cursoId: "", motivo: "" });
   const [resultadosCurso, setResultadosCurso] = useState({ cursoId: "", lista: [], error: "" });
   const [avisoCF, setAvisoCF] = useState(null);
   // Abrir no escribe nada: autoguardado y borrador solo tras un cambio del docente
@@ -472,6 +475,7 @@ function RegistroPage({
   const calculoCF = useMemo(() => {
     if (mallaCompetencias.estado !== "ok" || registroListo !== cursoId || hiloListo !== cursoId) return null;
     if (resultadosCurso.cursoId !== cursoId || resultadosCurso.error) return null;
+    if (errorHilo.cursoId === cursoId && errorHilo.motivo) return null;
     const notasLista = Object.values(registroNotas);
     const sinCompetencia = new Set();
     let sinPeriodo = 0;
@@ -487,13 +491,13 @@ function RegistroPage({
     }));
     return { celdas, sinCompetencia: [...sinCompetencia], sinPeriodo };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- curso cambia junto con cursoId
-  }, [mallaCompetencias.estado, registroListo, hiloListo, cursoId, resultadosCurso, registroNotas, estudiantes, competencias, registroAspectos, instrumentosCurso]);
+  }, [mallaCompetencias.estado, registroListo, hiloListo, cursoId, resultadosCurso, errorHilo, registroNotas, estudiantes, competencias, registroAspectos, instrumentosCurso]);
 
   // «cargando» / «error» / «listo»: solo con «listo» se escriben las celdas
   // automáticas y el expediente (antes, guardar mientras cargaba las vaciaba)
   const estadoCF = useMemo(() => estadoCalculoCF({
-    cursoId, mallaEstado: mallaCompetencias.estado, resultados: resultadosCurso, calculoListo: Boolean(calculoCF),
-  }), [cursoId, mallaCompetencias.estado, resultadosCurso, calculoCF]);
+    cursoId, mallaEstado: mallaCompetencias.estado, resultados: resultadosCurso, hilo: errorHilo, calculoListo: Boolean(calculoCF),
+  }), [cursoId, mallaCompetencias.estado, resultadosCurso, errorHilo, calculoCF]);
 
   // Lo que se guardaría (por competencia, con la C.F. calculada) y lo que se ve (bloques)
   const notasGuardables = useMemo(() => {
@@ -595,9 +599,17 @@ function RegistroPage({
       obtenerRegistroAspectos(cursoId),
       obtenerRegistroNotas(cursoId),
       obtenerEvidenciasCurso(cursoId),
-      obtenerInstrumentosFirestore().catch(() => ({ data: [] })),
+      obtenerInstrumentosFirestore().catch(() => ({ success: false, data: [] })),
     ]).then(([aspectosRes, notasRes, evidenciasRes, instrumentosRes]) => {
       if (!activo) return;
+      // Las lecturas devuelven { success: false, data: <copia local> } al fallar:
+      // si alguna falló, el cálculo queda en «error» y no se tocan las celdas
+      const fallidas = [
+        aspectosRes?.success === false && "aspectos",
+        notasRes?.success === false && "notas por indicador",
+        instrumentosRes?.success === false && "instrumentos",
+      ].filter(Boolean);
+      setErrorHilo({ cursoId, motivo: fallidas.length ? `no se pudieron leer: ${fallidas.join(", ")}` : "" });
       const aspectos = (aspectosRes.data || []).sort((a, b) => (Number(a.orden) || 0) - (Number(b.orden) || 0));
       const notas = Object.fromEntries((notasRes.data || []).map((nota) => [nota.notaId || `${nota.estudianteId}_${nota.aspectoId}`, nota]));
       setRegistroAspectos(aspectos);
@@ -611,6 +623,7 @@ function RegistroPage({
       setHiloListo(cursoId);
     }).catch(() => {
       if (activo) {
+        setErrorHilo({ cursoId, motivo: "no se pudieron leer las notas por indicador" });
         setRegistroAspectos([]);
         setRegistroNotas({});
         setEvidenciasCurso([]);
