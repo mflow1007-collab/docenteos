@@ -31,7 +31,7 @@ import { revisarListaEstudiantes } from "../utils/listaEstudiantes.js";
 import AvisoListaEstudiantes from "../components/AvisoListaEstudiantes.jsx";
 import { MINIMO_APROBATORIO, calcularResumenEstudiante, celdasDesdeIndicadores, completivaAplica, extraordinariaAplica, mostrarDecimales, mostrarPeriodo, normalizarNotasCompetencias, notaFinalPeriodo, rpInvalida } from "../utils/resumenCalificaciones.js";
 import { columnasDelRegistro } from "../utils/bloquesCompetencia.js";
-import { aceptarCalculo, editarCelda, notasCalculadas, vistaEnColumnas } from "../utils/registroVista.js";
+import { aceptarCalculo, editarCelda, estadoCalculoCF, notasCalculadas, vistaEnColumnas } from "../utils/registroVista.js";
 import { depurarDatosLegado, idEstudiante, idsAmbiguosEstudiante, idsLegadoEstudiante } from "../utils/idEstudiante.js";
 import { useAuth } from "../context/AuthContext.jsx";
 import { AIService } from "../services/ai/AIService.js";
@@ -484,6 +484,12 @@ function RegistroPage({
     // eslint-disable-next-line react-hooks/exhaustive-deps -- curso cambia junto con cursoId
   }, [mallaCompetencias.estado, registroListo, hiloListo, cursoId, resultadosCurso, registroNotas, estudiantes, competencias, registroAspectos, instrumentosCurso]);
 
+  // «cargando» / «error» / «listo»: solo con «listo» se escriben las celdas
+  // automáticas y el expediente (antes, guardar mientras cargaba las vaciaba)
+  const estadoCF = useMemo(() => estadoCalculoCF({
+    cursoId, mallaEstado: mallaCompetencias.estado, resultados: resultadosCurso, calculoListo: Boolean(calculoCF),
+  }), [cursoId, mallaCompetencias.estado, resultadosCurso, calculoCF]);
+
   // Lo que se guardaría (por competencia, con la C.F. calculada) y lo que se ve (bloques)
   const notasGuardables = useMemo(() => {
     const ids = new Set([...Object.keys(notasEstudiantes), ...Object.keys(calculoCF?.celdas || {})]);
@@ -492,10 +498,10 @@ function RegistroPage({
       const guardadas = notasEstudiantes[id];
       const celdas = calculoCF?.celdas?.[id] || {};
       if (!guardadas && !Object.keys(celdas).length) continue;
-      salida[id] = notasCalculadas(guardadas, { registro: registroColumnas, celdas });
+      salida[id] = notasCalculadas(guardadas, { registro: registroColumnas, celdas, estadoCalculo: estadoCF.estado });
     }
     return salida;
-  }, [notasEstudiantes, calculoCF, registroColumnas]);
+  }, [notasEstudiantes, calculoCF, registroColumnas, estadoCF.estado]);
   const notasVista = useMemo(
     () => Object.fromEntries(Object.entries(notasGuardables).map(([id, notas]) => [id, vistaEnColumnas(notas, registroColumnas)])),
     [notasGuardables, registroColumnas]
@@ -1045,6 +1051,8 @@ function RegistroPage({
   };
 
   const handleGuardar = async () => {
+    // Mientras el cálculo carga no se guarda (el botón ya está desactivado)
+    if (estadoCF.estado === "cargando") return;
     setGuardando(true);
     setMensajeGuardado(null);
     let mensajeFinal = null;
@@ -1107,6 +1115,8 @@ function RegistroPage({
       const modificados = [...estudiantesModificadosRef.current];
       estudiantesModificadosRef.current = new Set();
       const expediente = await escribirExpedienteConLimite({
+        // Sin cálculo «listo» el servicio no escribe nada y deja todos pendientes
+        estadoCalculo: estadoCF.estado,
         estudiantes,
         // 497e1cc: el expediente recibe la vista por bloques (lo guardado sigue por competencia)
         notasEstudiantes: notasVista,
@@ -1120,7 +1130,9 @@ function RegistroPage({
       });
       expediente.pendientes.forEach((id) => estudiantesModificadosRef.current.add(id));
       mensajeFinal =
-        expediente.estado === "ok"
+        expediente.estado === "omitido"
+          ? { tipo: "error", texto: `⚠️ Registro guardado, pero el expediente no se actualizó: el cálculo desde los indicadores no está listo (${estadoCF.motivo || "cargando"}). Las notas automáticas no se tocaron.` }
+          : expediente.estado === "ok"
           ? { tipo: "ok", texto: "✅ Registro guardado correctamente." }
           : expediente.estado === "sin_conexion"
             ? { tipo: "error", texto: "⚠️ Sin conexión: el expediente de los estudiantes no se ha actualizado. Pulsa «Guardar» cuando vuelva la conexión." }
@@ -1384,8 +1396,10 @@ function RegistroPage({
 
           <div className="registro-hero-actions">
             <button type="button" className="rh-btn-secondary" onClick={onVolver}>← Volver</button>
-            <button type="button" className="rh-btn-primary" onClick={handleGuardar} disabled={guardando}>
-              {guardando ? "⏳ Guardando..." : "💾 Guardar"}
+            <button type="button" className="rh-btn-primary" onClick={handleGuardar}
+              disabled={guardando || estadoCF.estado === "cargando"}
+              title={estadoCF.estado === "cargando" ? "Espera: se están calculando las notas desde los indicadores" : undefined}>
+              {guardando ? "⏳ Guardando..." : estadoCF.estado === "cargando" ? "⏳ Calculando notas…" : "💾 Guardar"}
             </button>
             <button type="button" className="rh-btn-primary" onClick={exportarPDF}>📥 PDF</button>
             <button type="button" className="rh-btn-primary" onClick={exportarExcel}>📊 Excel</button>
@@ -1400,6 +1414,17 @@ function RegistroPage({
             <button type="button" className="rh-btn-primary" onClick={exportarInformeCoordinacion}>📋 Informe para coordinación</button>
             <button type="button" className="rh-btn-ghost" onClick={() => window.print()}>🖨 Imprimir</button>
           </div>
+          {/* Estado del cálculo desde los indicadores: visible mientras no está listo */}
+          {estadoCF.estado === "cargando" && (
+            <div role="status" style={{ marginTop: 8, fontSize: 12, fontWeight: 700, color: "rgba(255,255,255,.85)" }}>
+              ⏳ Calculando las notas desde los indicadores… «Guardar» se activa cuando termine.
+            </div>
+          )}
+          {estadoCF.estado === "error" && (
+            <div role="alert" style={{ marginTop: 8, fontSize: 12, fontWeight: 700, color: "#fecaca" }}>
+              ⚠️ No se pudo calcular desde los indicadores ({estadoCF.motivo}). Al guardar, las notas automáticas no se tocan y el expediente no se actualiza.
+            </div>
+          )}
           {estadoNube && (
             <div role={estadoNube.estado === "error" ? "alert" : "status"} style={{
               marginTop: 8, fontSize: 12, fontWeight: 700,

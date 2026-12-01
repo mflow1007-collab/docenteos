@@ -42,10 +42,31 @@ export const notasPorCompetencia = (notas, registro) => {
   return sinMarca;
 };
 
-/** Lo que se guardaría: por competencia, con la C.F. desde los indicadores aplicada (regla 12). */
-export const notasCalculadas = (notas, { registro, celdas = {} } = {}) => {
+/**
+ * Estado del cálculo de la C.F. desde los indicadores: «cargando», «error» o
+ * «listo». Solo con «listo» se escriben las celdas automáticas y el expediente
+ * (2026-12-01: guardar antes de que cargue el cálculo las vaciaba). PURO.
+ */
+export const estadoCalculoCF = ({ cursoId = "", mallaEstado = "cargando", resultados = null, calculoListo = false } = {}) => {
+  if (calculoListo) return { estado: "listo", motivo: "" };
+  if (mallaEstado === "error") return { estado: "error", motivo: "no se pudo leer la malla del curso" };
+  if (mallaEstado === "sin_malla") return { estado: "error", motivo: "el curso no tiene malla oficial" };
+  if (resultados && String(resultados.cursoId) === String(cursoId) && resultados.error) {
+    return { estado: "error", motivo: `no se pudieron leer los resultados (${resultados.error})` };
+  }
+  return { estado: "cargando", motivo: "" };
+};
+
+/**
+ * Lo que se guardaría: por competencia, con la C.F. desde los indicadores aplicada
+ * (regla 12). Si el cálculo NO está «listo», las celdas guardadas se devuelven tal
+ * cual (con las ediciones a mano del docente): nunca se vacía una celda automática
+ * por falta de cálculo.
+ */
+export const notasCalculadas = (notas, { registro, celdas = {}, estadoCalculo = "listo" } = {}) => {
   const base = notasPorCompetencia(notas, registro);
   const cantidad = Math.max(cantidadDe(registro), base?.competencias?.length || 0);
+  if (estadoCalculo !== "listo") return base ? normalizarNotasCompetencias(base, cantidad) : base;
   return aplicarCeldasIndicadores(base, celdas, cantidad).notas;
 };
 
