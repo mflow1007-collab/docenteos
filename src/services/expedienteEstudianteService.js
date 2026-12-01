@@ -222,6 +222,11 @@ export async function escribirExpedienteDesdeRegistro({
  */
 export async function escribirExpedienteConLimite(params, { esperaMs = 10000 } = {}) {
   const todos = params.estudiantesModificados ?? (params.estudiantes || []).map((e) => e.id);
+  // 2026-12-01: sin el cálculo desde los indicadores «listo» el expediente no se
+  // escribe (ni vacío ni con el promedio del documento del curso); quedan pendientes.
+  if (params.estadoCalculo && params.estadoCalculo !== 'listo') {
+    return { estado: 'omitido', pendientes: todos };
+  }
   try {
     const r = await conTiempoLimite(escribirExpedienteDesdeRegistro(params), esperaMs);
     if (r.vencido) {
