@@ -1166,7 +1166,7 @@ function RegistroPage({
       rows.push([
         idx + 1, est.nombre, ...celdas,
         ...compAvgs.map((a) => (a > 0 ? mostrarDecimales(a) : "")),
-        cfExacto > 0 ? cfExacto.toFixed(2) : "",
+        cfExacto > 0 ? mostrarDecimales(cfExacto, 2, { fijos: true }) : "",
         situacion === "—" ? "" : situacion,
       ]);
     });
@@ -1272,7 +1272,7 @@ function RegistroPage({
         .map((a, ci) => `<td class="tc p${ci + 1}avg">${a > 0 ? mostrarDecimales(a) : "—"}</td>`)
         .join("");
       const cfHTML = cfExacto > 0
-        ? `<span class="cf-d">${cfExacto.toFixed(2)}</span><span class="cf-e ${cf >= MINIMO_APROBATORIO ? "ok" : "risk"}">${cf}</span>`
+        ? `<span class="cf-d">${mostrarDecimales(cfExacto, 2, { fijos: true })}</span><span class="cf-e ${cf >= MINIMO_APROBATORIO ? "ok" : "risk"}">${cf}</span>`
         : "—";
       const est2 = situacion === "—" ? "" : situacion;
       const eClass = situacion === "Aprobado" ? "ok" : situacion === "—" ? "" : "risk";
@@ -1650,7 +1650,7 @@ function RegistroPage({
                       <td className="rs-cf-cell">
                         {r.cfExacto > 0 ? (
                           <span className="rg-cf-formula">
-                            <span className="rg-cf-decimal">{r.cfExacto.toFixed(2)}</span>
+                            <span className="rg-cf-decimal">{mostrarDecimales(r.cfExacto, 2, { fijos: true })}</span>
                             <span className={`rg-cf-entero ${r.cf >= MINIMO_APROBATORIO ? "nota-ok" : "nota-riesgo"}`}>{r.cf}</span>
                           </span>
                         ) : "—"}
@@ -1844,11 +1844,11 @@ function RegistroPage({
                       </td>
                       {promsPorPeriodo.map((v, pi) => (
                         <td key={pi} className={v !== null ? (v >= MINIMO_APROBATORIO ? "rs-nota-ok" : "rs-nota-risk") : ""}>
-                          {v !== null ? v.toFixed(1) : "—"}
+                          {v !== null ? mostrarDecimales(v, 1, { fijos: true }) : "—"}
                         </td>
                       ))}
                       <td className={`rs-cf-cell ${pcProm !== null ? (pcProm >= MINIMO_APROBATORIO ? "rs-nota-ok" : "rs-nota-risk") : ""}`}>
-                        <strong>{pcProm !== null ? pcProm.toFixed(1) : "—"}</strong>
+                        <strong>{pcProm !== null ? mostrarDecimales(pcProm, 1, { fijos: true }) : "—"}</strong>
                       </td>
                     </tr>
                   );
@@ -2502,7 +2502,7 @@ function RegistroPage({
                 <td className="rg-td rg-td-cf-cell">
                   {cfExacto > 0 ? (
                     <span className="rg-cf-formula">
-                      <span className="rg-cf-decimal">{cfExacto.toFixed(2)}</span>
+                      <span className="rg-cf-decimal">{mostrarDecimales(cfExacto, 2, { fijos: true })}</span>
                       <span className={`rg-cf-entero ${cf >= MINIMO_APROBATORIO ? "nota-ok" : "nota-riesgo"}`}>{cf}</span>
                     </span>
                   ) : "—"}
