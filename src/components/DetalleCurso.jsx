@@ -92,7 +92,7 @@ function DetalleCurso({ curso, cursos = [], onGuardarHorarios, onVolver, onEdita
         grado:               data.nivel || "Secundaria",
         estudiantesEnRiesgo: (data.enRiesgo || []).map((e) => ({
           nombre: e.nombre,
-          cf:     e.promedio ?? 0,
+          cf:     e.promedio ?? null, // sin notas: «sin calificaciones registradas», no 0
         })),
         promedioGrupo: data.promedio ?? null,
       });
