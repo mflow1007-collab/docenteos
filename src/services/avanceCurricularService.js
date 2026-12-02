@@ -29,14 +29,17 @@ const CACHE_TTL_MS = 60_000;
 let _cache = { uid: "", en: 0, resultados: null };
 
 // estricto: lanza el error en vez de devolver [] (F5: la alerta no calla fallos)
-const leerResultados = async ({ estricto = false } = {}) => {
+// sinCache: lee siempre de Firestore (Mi Registro calcula la nota oficial con
+// esto; un minuto de caché le daba la C.F. de antes de evaluar, 2026-12-02). La
+// lectura fresca renueva la caché para las demás pantallas.
+const leerResultados = async ({ estricto = false, sinCache = false } = {}) => {
   const u = uid();
   if (!db || !u) {
     if (estricto) throw new Error("Usuario no autenticado");
     return [];
   }
   const ahora = Date.now();
-  if (_cache.resultados && _cache.uid === u && ahora - _cache.en < CACHE_TTL_MS) {
+  if (!sinCache && _cache.resultados && _cache.uid === u && ahora - _cache.en < CACHE_TTL_MS) {
     return _cache.resultados;
   }
   try {
@@ -93,8 +96,8 @@ const cursoIdsDe = async (grado = "", asignatura = "", nivel = "", onAviso = nul
  * Mapa de avance del curso: logro agregado por indicador oficial.
  * @returns {{ porIndicador: Array, totalResultados: number }}
  */
-export const obtenerAvanceCurricular = async ({ cursoId = "" } = {}) => {
-  const todos = await leerResultados();
+export const obtenerAvanceCurricular = async ({ cursoId = "", sinCache = false } = {}) => {
+  const todos = await leerResultados({ sinCache });
   const delCurso = cursoId
     ? todos.filter((r) => String(r.cursoId || "") === String(cursoId))
     : todos;
@@ -140,8 +143,8 @@ export const obtenerResultadosEstudiante = async (estudianteId, { cursoId = "", 
 };
 
 /** F6 — Resultados de todo el curso. LANZA si no se pueden leer (informe de coordinación). */
-export const obtenerResultadosCurso = async (cursoId) =>
-  (await leerResultados({ estricto: true })).filter((r) => String(r.cursoId || "") === String(cursoId));
+export const obtenerResultadosCurso = async (cursoId, { sinCache = false } = {}) =>
+  (await leerResultados({ estricto: true, sinCache })).filter((r) => String(r.cursoId || "") === String(cursoId));
 
 /** Resultados de varios cursos con UNA lectura: { [cursoId]: resultado[] }. Lanza si no se leen. */
 export const obtenerResultadosCursos = async (cursoIds = []) => {

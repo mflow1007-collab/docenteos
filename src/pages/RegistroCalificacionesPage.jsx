@@ -408,7 +408,7 @@ function RegistroPage({
   useEffect(() => {
     if (tabActiva !== "Indicadores") return;
     let vivo = true;
-    obtenerAvanceCurricular({ cursoId: curso?.id || "" })
+    obtenerAvanceCurricular({ cursoId: curso?.id || "", sinCache: true })
       .then((av) => { if (vivo) setAvanceCurricular(av); })
       .catch(() => { if (vivo) setAvanceCurricular({ porIndicador: [], totalResultados: 0 }); });
     return () => { vivo = false; };
@@ -785,7 +785,7 @@ function RegistroPage({
   useEffect(() => {
     if (!cursoId) return undefined;
     let vivo = true;
-    obtenerResultadosCurso(cursoId)
+    obtenerResultadosCurso(cursoId, { sinCache: true })
       .then((lista) => { if (vivo) setResultadosCurso({ cursoId, lista: lista || [], error: "" }); })
       .catch((e) => { if (vivo) setResultadosCurso({ cursoId, lista: [], error: e?.message || "error de lectura" }); });
     return () => { vivo = false; };
@@ -1276,7 +1276,7 @@ function RegistroPage({
     const periodo = Number(periodoInformeEfectivo) || null;
     const fuentes = {
       actividades: obtenerActividadesPorCurso(cursoId),
-      resultados: obtenerResultadosCurso(cursoId),
+      resultados: obtenerResultadosCurso(cursoId, { sinCache: true }),
       asistencia: obtenerAsistenciaCurso(cursoId, { estricto: true }),
       // Se releen (no el estado de la página, que vacía los errores): mismo Registro que en pantalla
       registro: Promise.all([obtenerRegistroAspectos(cursoId), obtenerRegistroNotas(cursoId)]).then(([a, n]) => {
