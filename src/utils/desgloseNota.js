@@ -30,6 +30,16 @@ export const MOTIVOS_NO_CUENTA = {
   sin_calculo: "no se pudo calcular",
 };
 
+/** «P1 y P2», «P1, P2 y P3»: los períodos (índices 0-3) en orden. */
+const nombrarPeriodos = (periodos = []) => {
+  const p = [...new Set(periodos)].sort((a, b) => a - b).map((i) => `P${i + 1}`);
+  return p.length > 1 ? `${p.slice(0, -1).join(", ")} y ${p[p.length - 1]}` : p.join("");
+};
+/** Texto de «No cuenta»; el del ajuste manual nombra los períodos en que caen sus resultados. */
+const textoNoCuenta = (n) => (n.motivo === "ajuste_manual_varios_periodos" && Array.isArray(n.periodos) && n.periodos.length > 1
+  ? `la nota a mano del indicador no se usa: sus resultados caen en ${nombrarPeriodos(n.periodos)}, y cada período sale del cálculo`
+  : MOTIVOS_NO_CUENTA[n.motivo] || n.motivo);
+
 const MESES = ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"];
 /** «4 dic 2026» desde la parte AAAA-MM-DD de la fecha (la misma que decide el período). */
 export const fechaCorta = (iso = "") => {
@@ -240,7 +250,7 @@ export const desgloseCelda = ({
       .filter((n) => !(["pendiente", "no_entrego"].includes(n.motivo) && enLinea.has(`${n.aspectoId}|${n.instrumentoId}`)))
       .filter((n) => n.motivo !== "fuera_de_malla" && deEsta.has(String(n.indicadorId || "")))
       .filter((n) => !Array.isArray(n.periodos) || n.periodos.includes(periodo))
-      .map((n) => ({ ...n, texto: MOTIVOS_NO_CUENTA[n.motivo] || n.motivo }));
+      .map((n) => ({ ...n, texto: textoNoCuenta(n) }));
     return salida;
   });
 

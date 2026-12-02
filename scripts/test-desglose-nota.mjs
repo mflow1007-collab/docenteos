@@ -232,9 +232,20 @@ check("«No cuenta» en su celda: ajuste manual en dos períodos (P1 y P2); el p
   igual(p2.competencias[1].indicadores.find((i) => i.codigo === "ING-2-I07").parcial,
     "Nota parcial: sobre lo evaluado. Pendiente: «Pendiente» (pendiente)", "I07 parcial");
   igual(p2.fueraDeMalla.map((n) => n.indicadorId), ["IL-LOCAL-x1"], "fuera de la malla");
+  igual(p2.competencias[0].noCuenta[0].texto,
+    "la nota a mano del indicador no se usa: sus resultados caen en P1 y P2, y cada período sale del cálculo", "el aviso nombra los períodos");
   const p1 = desglose(calc, { ...ctx, columna: col, periodo: 0 });
   igual(p1.competencias[0].noCuenta.map((n) => n.motivo), ["ajuste_manual_varios_periodos"], "C02 en P1");
   cuadra(p1, calc, col, 0, "P1");
+});
+check("el aviso del ajuste manual nombra los períodos (P1 y P2; P1, P2 y P3)", () => {
+  // Un tercer instrumento del mismo indicador evaluado en P3
+  const insTres = [...ins, { id: "h", nombre: "Prueba 3", aspectoRegistroIds: ["p_I05"], valorMaximo: 10 }];
+  const calcTres = comoElRegistro({ ...datosBloque, instrumentos: insTres, resultados: [...datosBloque.resultados, r("h", 7, 10, "2027-03-10")] });
+  const col = calcTres.registro.columnas.findIndex((c) => c.id === "CE-LEI2 / CE-LEI3");
+  const textos = [0, 1, 2].map((pi) => desglose(calcTres, { ...ctx, instrumentos: insTres, columna: col, periodo: pi }).competencias[0].noCuenta.map((n) => n.texto));
+  const esperado = "la nota a mano del indicador no se usa: sus resultados caen en P1, P2 y P3, y cada período sale del cálculo";
+  igual(textos, [[esperado], [esperado], [esperado]], "tres períodos");
 });
 check("una competencia del bloque a mano (distinta del cálculo): lo dice y no aplica el cálculo", () => {
   const guardadas = { competencias: Array.from({ length: 7 }, (_, ci) => ({ periodos: Array.from({ length: 4 }, (_, pi) => (ci === 2 && pi === 1 ? { p: 95, rp: "", ajusteManual: true } : { p: "", rp: "" })) })) };
