@@ -28,3 +28,20 @@ export const textoSobreCursos = ({ conNotas = 0, total = 0 } = {}) => {
 
 /** Cómo se muestra un promedio: el número, o «—» sin datos. */
 export const mostrarPromedio = (valor, sufijo = "") => (tienePromedio(valor) ? `${valor}${sufijo}` : "—");
+
+/**
+ * Reparto del grupo por tramos (los de siempre: 90 / 70 / 60). Un estudiante sin
+ * nota va a `sinNotas`, nunca a «en riesgo» (2026-12-02).
+ */
+export const contarPorTramo = (estudiantes = []) => estudiantes.reduce(
+  (acum, estudiante) => {
+    const p = estudiante?.promedio;
+    if (!tienePromedio(p)) acum.sinNotas += 1;
+    else if (p >= 90) acum.excelente += 1;
+    else if (p >= 70) acum.bueno += 1;
+    else if (p >= 60) acum.regular += 1;
+    else acum.riesgo += 1;
+    return acum;
+  },
+  { excelente: 0, bueno: 0, regular: 0, riesgo: 0, sinNotas: 0 }
+);

@@ -9,7 +9,7 @@ import { enriquecerCursoInicial } from "../utils/cursoUtils.js";
 import { clasesDelDia, nombreHora, proximaClase } from "../utils/horarioSemanal.js";
 import { fechaLocalISO } from "../services/hiloPedagogico.js";
 import HorarioSemanal from "./HorarioSemanal.jsx";
-import { mostrarPromedio, tienePromedio } from "../utils/promediosCurso.js";
+import { contarPorTramo, mostrarPromedio, tienePromedio } from "../utils/promediosCurso.js";
 
 function DetalleCurso({ curso, cursos = [], onGuardarHorarios, onVolver, onEditarCurso, onActualizarCurso, onEliminarCurso, initialTab = "Resumen", onIrA = () => {} }) {
   const claveDiaHorario = `docenteos_detalle_dia_horario_${curso?.id || "curso-fallback"}`;
@@ -189,16 +189,8 @@ function DetalleCurso({ curso, cursos = [], onGuardarHorarios, onVolver, onEdita
 
   const estudiantesDetalle = data.estudiantesDetalle || [];
   const totalEstudiantes = data.estudiantes || estudiantesDetalle.length || 0;
-  const conteosGrado = estudiantesDetalle.reduce(
-    (acum, estudiante) => {
-      if (estudiante.promedio >= 90) acum.excelente += 1;
-      else if (estudiante.promedio >= 70) acum.bueno += 1;
-      else if (estudiante.promedio >= 60) acum.regular += 1;
-      else acum.riesgo += 1;
-      return acum;
-    },
-    { excelente: 0, bueno: 0, regular: 0, riesgo: 0 }
-  );
+  // Sin nota: a «sinNotas», nunca a «en riesgo»
+  const conteosGrado = contarPorTramo(estudiantesDetalle);
 
   const estudiantesConNota = estudiantesDetalle.filter((e) => e.promedio !== null && e.promedio !== undefined);
   const promedioGeneral =

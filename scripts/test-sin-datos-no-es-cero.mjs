@@ -14,7 +14,7 @@ let pasos = 0;
 const paso = async (n, fn) => { await fn(); pasos += 1; console.log(`  ✓ ${n}`); };
 const leer = (ruta) => readFileSync(new URL(`../src/${ruta}`, import.meta.url), "utf8");
 const { lineaEstudianteEnRiesgo } = await import("../src/services/ai/ContextBuilder.js");
-const { mostrarPromedio, promedioGlobal, textoSobreCursos, tienePromedio } = await import("../src/utils/promediosCurso.js");
+const { contarPorTramo, mostrarPromedio, promedioGlobal, textoSobreCursos, tienePromedio } = await import("../src/utils/promediosCurso.js");
 
 await paso("IA — DetalleCurso: un estudiante sin notas va con cf null y «sin calificaciones registradas»", () => {
   assert.equal(lineaEstudianteEnRiesgo({ nombre: "Ana", cf: null }), "- Ana: sin calificaciones registradas");
@@ -65,6 +65,17 @@ await paso("Detalle del curso: sin estudiantes con nota el promedio general es �
   assert.match(p, /<strong>\{mostrarPromedio\(promedioGeneral, "%"\)\}<\/strong>/);
   assert.doesNotMatch(p, /data\.promedio \|\| 0/);
   assert.equal(mostrarPromedio(null, "%"), "—");
+});
+
+await paso("«En riesgo»: un estudiante sin nota no entra (detalle del curso y resumen del curso); Reportes ya lo excluía", () => {
+  assert.deepEqual(contarPorTramo([{ promedio: 95 }, { promedio: 82 }, { promedio: 61 }, { promedio: 55 }, { promedio: null }, {}]),
+    { excelente: 1, bueno: 1, regular: 1, riesgo: 1, sinNotas: 2 }); // antes: riesgo 3
+  assert.match(leer("components/DetalleCurso.jsx"), /const conteosGrado = contarPorTramo\(estudiantesDetalle\);/);
+  assert.match(leer("utils/cursoUtils.js"), /const resumenGrado = contarPorTramo\(estudiantesDetalle\);/);
+  // Reportes: los filtros de «en riesgo» tratan «sin nota» como 100 (no entra) y los de destacados como 0 (no entra)
+  const r = leer("pages/ReportesPage.jsx");
+  assert.equal((r.match(/promedio \?\? 100\) < 70/g) || []).length, 3);
+  assert.doesNotMatch(r, /promedio \?\? 0\) < /);
 });
 
 console.log(`\nSin datos no es 0: ${pasos} pasos, 0 fallos`);
