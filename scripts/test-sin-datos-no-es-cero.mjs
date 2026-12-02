@@ -14,6 +14,7 @@ let pasos = 0;
 const paso = async (n, fn) => { await fn(); pasos += 1; console.log(`  ✓ ${n}`); };
 const leer = (ruta) => readFileSync(new URL(`../src/${ruta}`, import.meta.url), "utf8");
 const { lineaEstudianteEnRiesgo } = await import("../src/services/ai/ContextBuilder.js");
+const { mostrarPromedio, promedioGlobal, textoSobreCursos, tienePromedio } = await import("../src/utils/promediosCurso.js");
 
 await paso("IA — DetalleCurso: un estudiante sin notas va con cf null y «sin calificaciones registradas»", () => {
   assert.equal(lineaEstudianteEnRiesgo({ nombre: "Ana", cf: null }), "- Ana: sin calificaciones registradas");
@@ -29,6 +30,22 @@ await paso("IA — Estudiantes: el panel IA del estudiante sin notas manda cf nu
   assert.match(p, /cf:\s+est\.promedio \?\? null/);
   assert.doesNotMatch(p, /cf:\s+est\.promedio \?\? 0/);
   assert.equal(lineaEstudianteEnRiesgo({ nombre: "Nuevo", cf: null, observacion: "Nivel de riesgo: —" }), "- Nuevo: sin calificaciones registradas | Nivel de riesgo: —");
+});
+
+await paso("Reportes: el promedio global excluye los cursos sin notas y dice sobre cuántos; un curso sin notas es «Sin datos», sin barra", () => {
+  const cursos = [{ promedio: 79 }, { promedio: null }, { promedio: 85 }];
+  assert.deepEqual(promedioGlobal(cursos), { valor: 82, conNotas: 2, total: 3 }); // antes (79+0+85)/3 = 55
+  assert.equal(textoSobreCursos(promedioGlobal(cursos)), "sobre 2 de 3 cursos");
+  assert.deepEqual(promedioGlobal([{ promedio: null }, {}]), { valor: null, conNotas: 0, total: 2 });
+  assert.equal(textoSobreCursos({ conNotas: 0, total: 2 }), "ningún curso tiene notas todavía");
+  assert.equal(mostrarPromedio(null), "—"); assert.equal(mostrarPromedio(79, "%"), "79%");
+  assert.equal(tienePromedio(0), true); assert.equal(tienePromedio(null), false); assert.equal(tienePromedio(NaN), false);
+  const p = leer("pages/ReportesPage.jsx");
+  assert.match(p, /promedioGlobal\(cursosFiltrados\)/);
+  assert.match(p, /textoSobreCursos\(global\)/);
+  assert.match(p, /\{conNotas && \(\s*<div\s+className=\{`rep-barra/);
+  assert.doesNotMatch(p, /c\.promedio \?\? 0\)/, "un curso sin notas no puede valer 0");
+  assert.doesNotMatch(p, /\{c\.promedio \?\? 0\} ·/);
 });
 
 console.log(`\nSin datos no es 0: ${pasos} pasos, 0 fallos`);
