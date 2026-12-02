@@ -115,4 +115,45 @@ for (const grupo of ["estudiante", "aspecto"]) {
   }
 }
 console.log(`\nIgualdad con la referencia: ${pasos} pasos, ${fallos} fallos`);
+
+// ─── Aportes: lo que pone cada instrumento reproduce la nota ──────────────────
+const { dosDecimales } = await import("../src/services/hiloPedagogico.js");
+const check = (n, fn) => { try { fn(); pasos += 1; console.log(`  ✓ ${n}`); } catch (e) { fallos += 1; console.log(`  ✗ ${n}: ${e.message}`); } };
+const igualJ = (a, b, m) => { if (JSON.stringify(a) !== JSON.stringify(b)) throw new Error(`${m}: esperado ${JSON.stringify(b)}, obtenido ${JSON.stringify(a)}`); };
+// La nota desde los aportes, con la misma fórmula: Σ(proporción × peso) / Σ peso × 100
+const notaDesdeAportes = (aportes) => {
+  const peso = aportes.reduce((s, a) => s + a.peso, 0);
+  return peso > 0 ? dosDecimales((aportes.reduce((s, a) => s + a.proporcion * a.peso, 0) / peso) * 100) : null;
+};
+
+console.log("\nAportes de cada instrumento\n");
+check("en todos los casos: la suma de los aportes da la nota del indicador (valorCalculado)", () => {
+  for (const [n, e] of Object.entries(CASOS_ESTUDIANTE)) igualJ(notaDesdeAportes(consolidarNotaEstudiante(e).aportes), consolidarNotaEstudiante(e).valorCalculado, n);
+  for (const [n, e] of Object.entries(CASOS_ASPECTO)) {
+    const c = consolidarNotaAspecto(e);
+    igualJ(notaDesdeAportes(c.aportes), c.valorCalculado, n);
+    igualJ(c.valorCalculado === null ? null : dosDecimales((c.valorCalculado / 100) * c.puntajeMaximo), c.valorCalculadoPuntos, `${n}: puntos`);
+  }
+});
+check("un aporte por instrumento evaluado, en el orden de evaluados; pendientes y excluidos no aportan", () => {
+  for (const [n, e] of Object.entries(CASOS_ESTUDIANTE)) {
+    const c = consolidarNotaEstudiante(e);
+    igualJ(c.aportes.map((a) => a.resultadoId || a.instrumentoId), c.evaluados, n);
+    for (const id of c.pendientes) igualJ(c.aportes.some((a) => a.instrumentoId === id), false, `${n}: ${id} pendiente`);
+  }
+  igualJ(consolidarNotaEstudiante(CASOS_ESTUDIANTE["actividad excluida"]).aportes.map((a) => a.instrumentoId), ["a"], "excluida");
+});
+check("70/30: aportes con su peso, puntos y máximo", () => {
+  const c = consolidarNotaEstudiante(CASOS_ESTUDIANTE["varios con ponderación 70/30"]);
+  igualJ(c.aportes.map((a) => [a.instrumentoId, a.puntos, a.maximo, a.peso]), [["a", 13, 20, 70], ["b", 9, 10, 30]], "aportes");
+});
+check("ponderación 40/40 (no suma 100): el peso va normalizado (50/50)", () => {
+  igualJ(consolidarNotaEstudiante(CASOS_ESTUDIANTE["ponderación que no suma 100 (40/40)"]).aportes.map((a) => a.peso), [50, 50], "pesos");
+});
+check("rúbrica por filas: el aporte es la parte de las filas de su indicador (25/32)", () => {
+  const c = consolidarNotaAspecto(CASOS_ASPECTO["rúbrica por filas: la parte de I1"]);
+  igualJ(c.aportes.map((a) => [a.puntos, a.maximo]), [[25, 32]], "I1");
+});
+
+console.log(`\nTotal: ${pasos} pasos, ${fallos} fallos`);
 if (fallos) process.exit(1);

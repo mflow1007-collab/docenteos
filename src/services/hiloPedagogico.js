@@ -1073,6 +1073,9 @@ export const consolidarNotaEstudiante = ({ instrumentos = [], resultados = [] })
 
   const evaluados = [];
   const pendientes = [];
+  // Etapa 1 («ver la nota por dentro»): lo que aporta cada instrumento evaluado.
+  // Solo informa; la nota se calcula igual que antes.
+  const aportes = [];
   let puntosPonderados = 0;
   let ponderacionEvaluada = 0;
 
@@ -1092,6 +1095,15 @@ export const consolidarNotaEstudiante = ({ instrumentos = [], resultados = [] })
     puntosPonderados += proporcion * ins.ponderacionNormalizada;
     ponderacionEvaluada += ins.ponderacionNormalizada;
     evaluados.push(resultado.resultadoId || insId);
+    aportes.push({
+      instrumentoId: insId,
+      resultadoId: String(resultado.resultadoId || ""),
+      puntos: obtenido,
+      maximo,
+      proporcion,
+      // Peso del instrumento: su ponderación ya normalizada a 100 (regla 10)
+      peso: ins.ponderacionNormalizada,
+    });
   }
 
   const esParcial = pendientes.length > 0 && evaluados.length > 0;
@@ -1108,6 +1120,7 @@ export const consolidarNotaEstudiante = ({ instrumentos = [], resultados = [] })
     ponderacionEvaluada: Math.round(ponderacionEvaluada * 100) / 100,
     advertenciaPonderacion: advertencia,
     origenResultados: evaluados,
+    aportes,
   };
 };
 
