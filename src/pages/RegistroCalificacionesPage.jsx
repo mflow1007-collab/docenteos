@@ -32,7 +32,7 @@ import AvisoListaEstudiantes from "../components/AvisoListaEstudiantes.jsx";
 import { MINIMO_APROBATORIO, calcularResumenEstudiante, celdasDesdeIndicadores, completivaAplica, extraordinariaAplica, mostrarDecimales, mostrarPeriodo, normalizarNotasCompetencias, notaFinalPeriodo, rpInvalida } from "../utils/resumenCalificaciones.js";
 import { columnasDelRegistro } from "../utils/bloquesCompetencia.js";
 import { aceptarCalculo, editarCelda, estadoCalculoCF, notasCalculadas, textoIndicador, vistaEnColumnas } from "../utils/registroVista.js";
-import { estadoBotonGuardar, estadoLecturaRegistro, escrituraRegistroPermitida, notasPendientesParaGuardar } from "../utils/registroGuardado.js";
+import { estadoBotonGuardar, estadoLecturaNotasHilo, estadoLecturaRegistro, escrituraNotasIndicadorPermitida, escrituraRegistroPermitida, notasPendientesParaGuardar, subirNotasIndicador } from "../utils/registroGuardado.js";
 import { depurarDatosLegado, idEstudiante, idsAmbiguosEstudiante, idsLegadoEstudiante } from "../utils/idEstudiante.js";
 import { useAuth } from "../context/AuthContext.jsx";
 import { AIService } from "../services/ai/AIService.js";
@@ -395,6 +395,10 @@ function RegistroPage({
   const registroCargadoRef = useRef(false);
 
   const cursoId = curso?.id || "registro-general";
+  // Lectura de las notas por indicador del hilo: sin «ok» no se escriben (2026-12-02)
+  const lecturaNotasHilo = estadoLecturaNotasHilo({ cursoId, hiloListo, errorHilo });
+  const lecturaNotasHiloRef = useRef(lecturaNotasHilo);
+  useEffect(() => { lecturaNotasHiloRef.current = lecturaNotasHilo; }, [lecturaNotasHilo]);
   const lecturaNube = estadoLecturaRegistro(lecturaRegistro, cursoId);
   const puedeEscribirRegistro = escrituraRegistroPermitida(lecturaRegistro, cursoId);
   const draftKey = getDraftKey(cursoId);
@@ -641,13 +645,13 @@ function RegistroPage({
 
   // Al desmontar (App monta la página con key = curso: cambiar de curso la
   // desmonta), las notas por indicador pendientes del temporizador de 900 ms se
-  // guardan ya. Solo con la lectura del registro «ok» y en el curso capturado al
-  // montar, nunca en el actual (2026-12-02).
+  // guardan ya. Solo con la lectura del registro y la de las notas del hilo «ok»,
+  // y en el curso capturado al montar, nunca en el actual (2026-12-02).
   useEffect(() => {
     const cursoAlMontar = cursoId;
     return () => {
       const lote = notasPendientesParaGuardar(Object.values(notasPendientesRef.current), {
-        cursoId: cursoAlMontar, lectura: lecturaRegistroRef.current,
+        cursoId: cursoAlMontar, lectura: lecturaRegistroRef.current, lecturaNotas: lecturaNotasHiloRef.current,
       });
       if (!lote.length) return;
       notasPendientesRef.current = {};
@@ -659,13 +663,24 @@ function RegistroPage({
   useEffect(() => {
     const pendientes = Object.values(notasPendientesRef.current);
     if (!pendientes.length) return undefined;
+    // Sin lectura «ok» de las notas del hilo no se escribe: la edición se queda en
+    // pantalla (con el aviso rojo del cálculo) y en pendientes, sin subir (2026-12-02)
+    if (!escrituraNotasIndicadorPermitida(lecturaNotasHilo)) {
+      setEstadoNotasAspectos(lecturaNotasHilo === "error" ? "sin_lectura" : "idle");
+      return undefined;
+    }
 
     setEstadoNotasAspectos("saving");
     const timer = setTimeout(async () => {
       const lote = Object.values(notasPendientesRef.current);
       notasPendientesRef.current = {};
       try {
-        await Promise.all(lote.map((nota) => guardarRegistroNota(nota)));
+        const { bloqueadas } = await subirNotasIndicador(lote, { lecturaNotas: lecturaNotasHilo, guardar: guardarRegistroNota });
+        if (bloqueadas) {
+          lote.forEach((nota) => { notasPendientesRef.current[nota.notaId] = nota; });
+          setEstadoNotasAspectos("sin_lectura");
+          return;
+        }
         setEstadoNotasAspectos("saved");
       } catch {
         lote.forEach((nota) => {
@@ -676,7 +691,7 @@ function RegistroPage({
     }, 900);
 
     return () => clearTimeout(timer);
-  }, [registroNotas]);
+  }, [registroNotas, lecturaNotasHilo]);
 
   useEffect(() => {
     if (!cursoId || !registroCargadoRef.current || !cambioDocente || !puedeEscribirRegistro) return;
@@ -2155,6 +2170,7 @@ function RegistroPage({
               {estadoNotasAspectos === "saving" && "Guardando..."}
               {estadoNotasAspectos === "saved" && "Guardado"}
               {estadoNotasAspectos === "error" && "Error al guardar"}
+              {estadoNotasAspectos === "sin_lectura" && "🚫 Sin lectura de las notas: no se guarda"}
             </small>
           </div>
 

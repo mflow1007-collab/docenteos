@@ -60,7 +60,37 @@ export const estadoBotonGuardar = ({ lectura, cursoId, estadoCalculo = "listo", 
  * curso con `key`, salir de Mi Registro). Solo con la lectura del registro «ok»
  * y solo las del curso que se desmonta (capturado al montar), nunca el actual. PURO.
  */
-export const notasPendientesParaGuardar = (pendientes = [], { cursoId, lectura } = {}) =>
-  (escrituraRegistroPermitida(lectura, cursoId)
+export const notasPendientesParaGuardar = (pendientes = [], { cursoId, lectura, lecturaNotas = "ok" } = {}) =>
+  (escrituraRegistroPermitida(lectura, cursoId) && lecturaNotas === "ok"
     ? pendientes.filter((nota) => nota && String(nota.cursoId) === String(cursoId))
     : []);
+
+/**
+ * Lectura de las notas por indicador del hilo (aspectos, notas, instrumentos)
+ * para el curso abierto: «error» si falló (la misma que estadoCalculoCF marca
+ * como error), «ok» si se leyó, «cargando» mientras tanto. PURO.
+ */
+export const estadoLecturaNotasHilo = ({ cursoId, hiloListo, errorHilo } = {}) => {
+  if (errorHilo && String(errorHilo.cursoId) === String(cursoId) && errorHilo.motivo) return "error";
+  return cursoId && String(hiloListo) === String(cursoId) ? "ok" : "cargando";
+};
+
+/**
+ * ¿Se puede escribir una nota por indicador? Solo con la lectura de las notas del
+ * hilo «ok» (decisión de César, 2026-12-02). Sin ella, la nota previa de pantalla
+ * es la copia local y el documento de la celda (observación, origen, instrumento)
+ * podría volver a un valor viejo. La edición se queda en pantalla. PURO.
+ */
+export const escrituraNotasIndicadorPermitida = (lecturaNotas) => lecturaNotas === "ok";
+
+/**
+ * Sube las notas por indicador editadas (temporizador de 900 ms de Mi Registro).
+ * Sin lectura «ok» de las notas del hilo no llama a `guardar` y las devuelve como
+ * bloqueadas: la página las deja en pendientes y en pantalla. PURO salvo `guardar`.
+ */
+export const subirNotasIndicador = async (lote = [], { lecturaNotas, guardar } = {}) => {
+  if (!lote.length) return { escritas: 0, bloqueadas: 0 };
+  if (!escrituraNotasIndicadorPermitida(lecturaNotas)) return { escritas: 0, bloqueadas: lote.length };
+  await Promise.all(lote.map((nota) => guardar(nota)));
+  return { escritas: lote.length, bloqueadas: 0 };
+};
