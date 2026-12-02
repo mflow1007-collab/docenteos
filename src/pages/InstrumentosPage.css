@@ -646,6 +646,12 @@
   margin-top: 14px;
 }
 
+.aplicar-total {
+  margin: 14px 0 0;
+  font-weight: 600;
+  text-align: right;
+}
+
 .ai-preview {
   margin-top: 14px;
   display: grid;
@@ -846,7 +852,12 @@
   inset: 0;
   background: rgba(15, 23, 42, 0.56);
   display: grid;
-  place-items: center;
+  /* El centrado vertical lo dan los margin-block: auto del modal: si el modal
+     es más alto que la pantalla (laptop), arranca arriba y se puede desplazar
+     hasta el botón de guardar sin que la cabecera quede cortada. */
+  place-items: start center;
+  overflow-y: auto;
+  overscroll-behavior: contain;
   padding: 18px;
   z-index: 1400;
 }
@@ -858,6 +869,7 @@
   border: 1px solid #dbeafe;
   box-shadow: 0 28px 80px rgba(15, 23, 42, 0.24);
   padding: 20px;
+  margin-block: auto;
 }
 
 .modal-card-instrumentos.wide { width: min(1180px, 100%); }
@@ -1222,4 +1234,81 @@
   .instrumentos-stats-grid,
   .instrumentos-template-grid,
   .integracion-grid { grid-template-columns: 1fr; }
+}
+
+/* Auditoría 2026-11-30: avisos y botones de Aplicar siempre a la vista.
+   El pie se pega abajo mientras se desplaza el modal (la capa hace scroll). */
+.aplicar-pie {
+  position: sticky;
+  bottom: -18px; /* compensa el padding de la capa */
+  margin: 14px -16px -16px;
+  padding: 12px 16px 16px;
+  background: #f8fbff;
+  border-top: 1px solid #dbeafe;
+  border-radius: 0 0 22px 22px;
+  display: grid;
+  gap: 10px;
+  z-index: 1;
+}
+
+.aplicar-pie .evaluacion-actions {
+  margin-top: 0;
+}
+
+.instrumentos-alert.error {
+  background: #fef2f2;
+  color: #b91c1c;
+  border: 1px solid #fecaca;
+}
+
+.aplicar-pie .aplicar-total {
+  margin: 0;
+}
+
+/* Auditoría 2026-11-30: el aviso de la página flota abajo a la derecha, encima
+   del contenido y de los modales, para verse aunque la página esté desplazada.
+   Queda por encima del botón del Coach (24 px + 40 px de alto). */
+.instrumentos-page > .instrumentos-alert {
+  position: fixed;
+  right: 24px;
+  bottom: 80px;
+  z-index: 1500;
+  max-width: min(440px, calc(100vw - 48px));
+  box-shadow: 0 18px 40px rgba(15, 23, 42, 0.18);
+}
+
+.aplicar-total.falta {
+  color: #b91c1c;
+}
+
+/* 2.ª entrega: competencia del Registro, solo lectura (según los indicadores) */
+.competencia-registro-lectura {
+  display: grid;
+  gap: 4px;
+  font-size: 14px;
+}
+
+.competencia-registro-lectura > span {
+  font-weight: 700;
+}
+
+.competencia-registro-lectura p {
+  margin: 0;
+}
+
+.competencia-registro-lectura .competencia-aviso {
+  color: #b45309;
+  font-weight: 600;
+}
+
+/* 2.ª entrega: máximo guardado ≠ suma de criterios (con notas ya puestas) */
+.conflicto-maximo p {
+  margin: 0 0 8px;
+}
+
+.conflicto-maximo-botones {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  justify-content: flex-end;
 }

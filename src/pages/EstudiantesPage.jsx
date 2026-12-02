@@ -8,6 +8,10 @@ import { avisoCedula, formatearCedula, idEstudiante, idsAmbiguosEstudiante, idsL
 import { enriquecerCursoInicial } from "../utils/cursoUtils.js";
 import { agregarNombresAlCurso, revisarListaEstudiantes } from "../utils/listaEstudiantes.js";
 import { guardarNuevosConAviso } from "../utils/guardarNuevosConAviso.js";
+
+// Sin dato, un guion: nunca un número estimado
+const conPct = (v) => (v === null || v === undefined || v === "" ? "—" : `${v}%`);
+const oGuion = (v) => (v === null || v === undefined || v === "" ? "—" : v);
 import LectorFotoLista from "../components/LectorFotoLista.jsx";
 import { guardarEstadoDetalleEstudiante, obtenerEstadoDetalleEstudiante } from "../firebase.js";
 
@@ -41,7 +45,6 @@ function EstudiantesPage({
   const [estudiantesExtra, setEstudiantesExtra] = useState([]);
   const [modalAgregar, setModalAgregar] = useState(false);
   const [formNuevo, setFormNuevo] = useState({ nombre: "", cedula: "", cursoId: "", nombreCursoNuevo: "" });
-  const [periodoExpandido, setPeriodoExpandido] = useState(null);
   const [panelIaGenerando, setPanelIaGenerando] = useState(false);
   const [panelIaError, setPanelIaError] = useState(null);
   const [panelIaGuardando, setPanelIaGuardando] = useState(false);
@@ -103,8 +106,7 @@ function EstudiantesPage({
           tutor: estudiante.tutor ?? null,
           telefono: estudiante.telefono ?? null,
           ultimaEvaluacion: estudiante.ultimaEvaluacion ?? null,
-          tendencia: promedio === null ? "—" : promedio >= 88 ? "Mejorando" : promedio >= 70 ? "Estables" : "Bajando",
-          tendenciaValor: promedio === null ? null : promedio >= 88 ? 4 : promedio >= 70 ? 1 : -3,
+          // Sin la nota de antes no hay tendencia: antes se inventaba desde el promedio actual
         };
       });
     });
@@ -142,18 +144,18 @@ function EstudiantesPage({
   const seleccionado = filtrados.find((e) => e.id === seleccionadoId) || filtrados[0] || null;
 
   const resumen = useMemo(() => {
-    const total = filtrados.length || 1;
     const enRiesgo = filtrados.filter((e) => e.estado.key === "riesgo").length;
     const excelentes = filtrados.filter((e) => e.estado.key === "excelente").length;
-    const promGeneral = Math.round(filtrados.reduce((a, e) => a + e.promedio, 0) / total);
-    const conAsistencia = filtrados.filter((e) => e.asistencia !== null);
+    // Solo los que tienen nota: el que no tiene no cuenta como 0
+    const conPromedio = filtrados.filter((e) => e.promedio !== null && e.promedio !== undefined);
+    const promGeneral = conPromedio.length
+      ? Math.round(conPromedio.reduce((a, e) => a + e.promedio, 0) / conPromedio.length)
+      : null;
+    const conAsistencia = filtrados.filter((e) => e.asistencia !== null && e.asistencia !== undefined);
     const asistenciaProm = conAsistencia.length
       ? Math.round(conAsistencia.reduce((a, e) => a + e.asistencia, 0) / conAsistencia.length)
       : null;
-    const mejorando = filtrados.filter((e) => e.tendencia === "Mejorando").length;
-    const estables = filtrados.filter((e) => e.tendencia === "Estables").length;
-    const bajando = filtrados.filter((e) => e.tendencia === "Bajando").length;
-    return { total: filtrados.length, enRiesgo, excelentes, promGeneral, asistenciaProm, mejorando, estables, bajando };
+    return { total: filtrados.length, enRiesgo, excelentes, promGeneral, asistenciaProm };
   }, [filtrados]);
 
   const ejecutarIaEstudiante = async (accion, est, solicitud = "") => {
@@ -171,7 +173,7 @@ function EstudiantesPage({
         grado: est.grado || "",
         estudiantesEnRiesgo: [{
           nombre:             est.nombre,
-          cf:                 est.promedio ?? 0,
+          cf:                 est.promedio ?? null, // sin notas: «sin calificaciones registradas», no 0
           asistencia:         est.asistencia ?? null,
           observacion:        `Nivel de riesgo: ${est.nivelRiesgo || "—"}`,
           competenciasDebiles: [],
@@ -287,12 +289,13 @@ function EstudiantesPage({
   };
 
   const exportarCSV = () => {
-    const cabecera = ["Nombre", "Grado", "Sección", "Área", "Curso", "Promedio (%)", "Asistencia (%)", "Estado", "Tendencia"];
+    const cabecera = ["Nombre", "Grado", "Sección", "Área", "Curso", "Promedio (%)", "Asistencia (%)", "Estado"];
     const filas = filtrados.map((e) => [
       e.nombre, e.grado, e.seccion, e.area, e.cursoNombre,
-      e.promedio, e.asistencia, e.estado.label, e.tendencia,
+      e.promedio, e.asistencia, e.estado.label,
     ]);
-    const csv = [cabecera, ...filas].map((r) => r.map((c) => `"${String(c).replace(/"/g, '""')}"`).join(",")).join("\n");
+    // Sin dato, celda vacía (antes salía «null»)
+    const csv = [cabecera, ...filas].map((r) => r.map((c) => `"${String(c ?? "").replace(/"/g, '""')}"`).join(",")).join("\n");
     const blob = new Blob(["﻿" + csv], { type: "text/csv;charset=utf-8;" });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
@@ -315,13 +318,11 @@ function EstudiantesPage({
     area: "General",
     grado: "Sin definir",
     seccion: "A",
-    edad: 13,
+    edad: null,
     fechaNacimiento: "—",
     tutor: "—",
     telefono: "—",
     ultimaEvaluacion: "—",
-    tendencia: "—",
-    tendenciaValor: 0,
     tardio: registroCerrado,
     ...overrides,
   });
@@ -355,7 +356,7 @@ function EstudiantesPage({
         area: "General",
         seccion: "A",
         estudiantes: 1,
-        promedio: 0,
+        promedio: null, // sin notas no hay promedio (antes 0)
         pendientes: 0,
         icono: nombreCurso[0]?.toUpperCase() || "C",
         acento: "#2563eb",
@@ -438,50 +439,9 @@ function EstudiantesPage({
     .sort((a, b) => b.promedio - a.promedio)
     .slice(0, 5);
 
-  const totalTrend = Math.max(1, resumen.mejorando + resumen.estables + resumen.bajando);
-  void totalTrend; // used by periodos calculations below
   const totalGrafico = Math.max(1, resumen.total);
   const restoGrafico = Math.max(0, resumen.total - resumen.enRiesgo - resumen.excelentes);
   const arcLen = (n) => (276 * n) / totalGrafico;
-
-  const periodos = [
-    {
-      nombre: "Período 1",
-      rango: "Enero - Marzo",
-      promedio: Math.round(filtrados.reduce((a, e) => a + Math.max(45, e.promedio - 8), 0) / Math.max(1, filtrados.length)),
-      competencias: 12,
-      indicadores: 8,
-      instrumentos: 5,
-      enRiesgo: filtrados.filter((e) => Math.max(45, e.promedio - 8) < 60).length,
-    },
-    {
-      nombre: "Período 2",
-      rango: "Abril - Junio",
-      promedio: Math.round(filtrados.reduce((a, e) => a + e.promedio, 0) / Math.max(1, filtrados.length)),
-      competencias: 14,
-      indicadores: 10,
-      instrumentos: 6,
-      enRiesgo: filtrados.filter((e) => e.promedio < 60).length,
-    },
-    {
-      nombre: "Período 3",
-      rango: "Julio - Septiembre",
-      promedio: Math.round(filtrados.reduce((a, e) => a + Math.min(99, e.promedio + 2), 0) / Math.max(1, filtrados.length)),
-      competencias: 15,
-      indicadores: 11,
-      instrumentos: 6,
-      enRiesgo: filtrados.filter((e) => Math.min(99, e.promedio + 2) < 60).length,
-    },
-    {
-      nombre: "Período 4",
-      rango: "Octubre - Diciembre",
-      promedio: Math.round(filtrados.reduce((a, e) => a + Math.min(99, e.promedio + 5), 0) / Math.max(1, filtrados.length)),
-      competencias: 16,
-      indicadores: 12,
-      instrumentos: 7,
-      enRiesgo: filtrados.filter((e) => Math.min(99, e.promedio + 5) < 60).length,
-    },
-  ];
 
   const cursosPorRevisar = cursos
     .map((c) => ({ id: c.id, nombre: c.nombre, mensaje: revisarListaEstudiantes(c).mensaje }))
@@ -532,63 +492,13 @@ function EstudiantesPage({
               </div>
             </div>
           </article>
-          <div className="estudiantes-periodos-grid">
-            {periodos.map((periodo, idx) => (
-              <article key={idx} className="estudiantes-card periodo-card">
-                <div className="periodo-card-head">
-                  <h3>{periodo.nombre}</h3>
-                  <small>{periodo.rango}</small>
-                </div>
-                <div className="periodo-metricas">
-                  <div className="periodo-metrica">
-                    <span>Promedio General</span>
-                    <strong className={periodo.promedio >= 80 ? "exito" : periodo.promedio >= 65 ? "desarrollo" : "riesgo"}>{periodo.promedio}%</strong>
-                  </div>
-                  <div className="periodo-metrica">
-                    <span>Competencias Trabajadas</span>
-                    <strong>{periodo.competencias}</strong>
-                  </div>
-                  <div className="periodo-metrica">
-                    <span>Indicadores Logrados</span>
-                    <strong>{periodo.indicadores}</strong>
-                  </div>
-                  <div className="periodo-metrica">
-                    <span>Instrumentos Aplicados</span>
-                    <strong>{periodo.instrumentos}</strong>
-                  </div>
-                </div>
-                <div className="periodo-riesgo">
-                  <span>⚠️ Estudiantes en riesgo: <strong>{periodo.enRiesgo}</strong></span>
-                </div>
-                <button
-                  type="button"
-                  className="estudiantes-secondary"
-                  onClick={() => setPeriodoExpandido(periodoExpandido === idx ? null : idx)}
-                >
-                  {periodoExpandido === idx ? "▲ Ocultar detalle" : "Ver detalle del período →"}
-                </button>
-                {periodoExpandido === idx && (
-                  <div className="periodo-detalle-expandido">
-                    <p><strong>Top estudiantes en riesgo — {periodo.nombre}:</strong></p>
-                    {filtrados
-                      .filter((e) => e.promedio < 65)
-                      .sort((a, b) => a.promedio - b.promedio)
-                      .slice(0, 5)
-                      .map((e) => (
-                        <div key={e.id} className="periodo-detalle-item" onClick={() => onAbrirPerfil(e)} style={{ cursor: "pointer" }}>
-                          <span className="estudiante-avatar-inline">{e.avatar}</span>
-                          <span>{e.nombre}</span>
-                          <span className={`tabla-chip ${e.estado.clase}`}>{e.promedio}%</span>
-                        </div>
-                      ))}
-                    {filtrados.filter((e) => e.promedio < 65).length === 0 && (
-                      <p style={{ color: "#64748b", fontSize: "13px" }}>✅ Sin estudiantes en riesgo en este período.</p>
-                    )}
-                  </div>
-                )}
-              </article>
-            ))}
-          </div>
+          {/* Antes: cuatro tarjetas con números inventados (la C.F. −8, +2, +5 y
+              cantidades fijas de competencias, indicadores e instrumentos). Esta
+              vista todavía no lee las notas por período: no se muestra ningún número. */}
+          <article className="estudiantes-card">
+            <p><strong>Sin registrar.</strong> Esta vista todavía no lee las notas por período.</p>
+            <p>Las notas de cada período están en <strong>Registro › Calificaciones</strong> (P1 a P4 de cada bloque de competencias).</p>
+          </article>
         </section>
       )}
 
@@ -607,7 +517,7 @@ function EstudiantesPage({
             </div>
           </div>
           <div className="est-banner-metricas">
-            <div><span>Edad</span><b>{seleccionado.edad}</b></div>
+            <div><span>Edad</span><b>{oGuion(seleccionado.edad)}</b></div>
             <div><span>Asistencia</span><b>{seleccionado.asistencia !== null ? `${seleccionado.asistencia}%` : "—"}</b></div>
             <div><span>Promedio</span><b>{seleccionado.promedio !== null ? `${seleccionado.promedio}%` : "—"}</b></div>
           </div>
@@ -690,15 +600,15 @@ function EstudiantesPage({
           </article>
           <article className="estudiantes-kpi-card kpi-promedio">
             <div className="estudiantes-kpi-head"><span className="estudiantes-kpi-icon" aria-hidden="true">📊</span></div>
-            <strong>{resumen.promGeneral}%</strong>
+            <strong>{conPct(resumen.promGeneral)}</strong>
             <span>Promedio general</span>
-            <p>+4% vs período anterior</p>
+            <p>Solo estudiantes con notas</p>
           </article>
           <article className="estudiantes-kpi-card kpi-asistencia">
             <div className="estudiantes-kpi-head"><span className="estudiantes-kpi-icon" aria-hidden="true">📅</span></div>
-            <strong>{resumen.asistenciaProm}%</strong>
+            <strong>{conPct(resumen.asistenciaProm)}</strong>
             <span>Asistencia promedio</span>
-            <p>{resumen.asistenciaProm >= 92 ? "Excelente" : "En seguimiento"}</p>
+            <p>{resumen.asistenciaProm === null ? "Sin registrar" : resumen.asistenciaProm >= 92 ? "Excelente" : "En seguimiento"}</p>
           </article>
         </div>
       </section>
@@ -917,7 +827,7 @@ function EstudiantesPage({
                         </td>
                         <td>{e.cursoNombre}</td>
                         <td><div className="promedio-cell">
-                          {e.promedio !== null ? <><span className="estudiantes-table-score">{e.promedio}%</span><em className={e.tendenciaValor >= 0 ? "trend-up" : "trend-down"}>{e.tendenciaValor >= 0 ? "⬆" : "⬇"} {Math.abs(e.tendenciaValor)} pts</em></> : <span className="sin-nota-dash">—</span>}
+                          {e.promedio !== null ? <span className="estudiantes-table-score">{e.promedio}%</span> : <span className="sin-nota-dash">—</span>}
                         </div></td>
                         <td>{e.asistencia !== null ? `${e.asistencia}%` : "—"}</td>
                         <td><span className={`tabla-chip ${e.estado.clase}`}>{e.estado.label}</span></td>
@@ -953,9 +863,9 @@ function EstudiantesPage({
                 </div>
 
                 <div className="panel-metricas">
-                  <div><span>Edad</span><strong>{seleccionado.edad}</strong></div>
-                  <div><span>Asistencia</span><strong>{seleccionado.asistencia}%</strong></div>
-                  <div><span>Promedio</span><strong>{seleccionado.promedio}%</strong></div>
+                  <div><span>Edad</span><strong>{oGuion(seleccionado.edad)}</strong></div>
+                  <div><span>Asistencia</span><strong>{conPct(seleccionado.asistencia)}</strong></div>
+                  <div><span>Promedio</span><strong>{conPct(seleccionado.promedio)}</strong></div>
                 </div>
 
                 <div className="panel-bloque">
@@ -969,7 +879,7 @@ function EstudiantesPage({
                 </div>
 
                 <div className="estudiantes-row-actions tabs-pro">
-                  {["Resumen", "Rendimiento", "Evaluaciones"].map((tab) => (
+                  {["Resumen"].map((tab) => (
                     <button key={tab} type="button" className={tabDetalle === tab ? "" : "secundario"} onClick={() => setTabDetalle(tab)}>{tab}</button>
                   ))}
                 </div>
@@ -977,36 +887,12 @@ function EstudiantesPage({
                 {tabDetalle === "Resumen" && (
                   <div className="panel-bloque resumen-pro">
                     <h3>Resumen</h3>
+                    {/* Antes: «Faltas» = 12 − asistencia/10, una gráfica de evolución fija y,
+                        en otras pestañas, notas C1-C5 y evaluaciones sacadas del promedio. */}
                     <div className="panel-resumen-grid">
-                      <div><span>Promedio general</span><strong>{seleccionado.promedio}%</strong></div>
-                      <div><span>Asistencia</span><strong>{seleccionado.asistencia}%</strong></div>
-                      <div><span>Faltas</span><strong>{Math.max(0, 12 - Math.round(seleccionado.asistencia / 10))}</strong></div>
+                      <div><span>Promedio general</span><strong>{conPct(seleccionado.promedio)}</strong></div>
+                      <div><span>Asistencia</span><strong>{conPct(seleccionado.asistencia)}</strong></div>
                     </div>
-                    <div className="mini-evolucion-chart" aria-hidden="true"><span style={{ height: "36%" }} /><span style={{ height: "54%" }} /><span style={{ height: "42%" }} /><span style={{ height: "68%" }} /><span style={{ height: "58%" }} /></div>
-                  </div>
-                )}
-
-                {tabDetalle === "Rendimiento" && (
-                  <div className="panel-bloque">
-                    <h3>Rendimiento</h3>
-                    <div className="panel-mini-lista">
-                      <div><span>C1</span><strong>{Math.max(45, seleccionado.promedio - 8)}%</strong></div>
-                      <div><span>C2</span><strong>{Math.max(50, seleccionado.promedio - 4)}%</strong></div>
-                      <div><span>C3</span><strong>{seleccionado.promedio}%</strong></div>
-                      <div><span>C4</span><strong>{Math.min(99, seleccionado.promedio + 2)}%</strong></div>
-                      <div><span>C5</span><strong>{Math.min(99, seleccionado.promedio + 5)}%</strong></div>
-                    </div>
-                  </div>
-                )}
-
-                {tabDetalle === "Evaluaciones" && (
-                  <div className="panel-bloque">
-                    <h3>Evaluaciones</h3>
-                    <ul>
-                      <li>Prueba corta: {Math.max(45, seleccionado.promedio - 6)}%</li>
-                      <li>Proyecto: {Math.min(99, seleccionado.promedio + 3)}%</li>
-                      <li>Rúbrica oral: {Math.max(50, seleccionado.promedio - 2)}%</li>
-                    </ul>
                   </div>
                 )}
               </section>
@@ -1015,10 +901,10 @@ function EstudiantesPage({
                 <article className="panel-alertas ia-alert-card">
                   <h3>🤖 Alertas IA</h3>
                   <ul className="alertas-lista">
-                    {seleccionado && seleccionado.promedio < 70 && (
+                    {seleccionado && seleccionado.promedio !== null && seleccionado.promedio < 70 && (
                       <li>Promedio actual ({seleccionado.promedio}%) está por debajo del mínimo de aprobación.</li>
                     )}
-                    {seleccionado && seleccionado.asistencia < 85 && (
+                    {seleccionado && seleccionado.asistencia !== null && seleccionado.asistencia < 85 && (
                       <li>Asistencia ({seleccionado.asistencia}%) requiere seguimiento y comunicación familiar.</li>
                     )}
                     {seleccionado && seleccionado.nivelRiesgo === "Alto" && (

@@ -57,7 +57,9 @@ console.log("\nF7 — C.F. desde los indicadores, evidencias y id legado\n");
 
 check("celda = competencia de la malla × período por fecha; fuera de la malla, visible", () => {
   const r = celdasDesdeIndicadores(base);
-  igual(r.celdas, { "0|1": 85, "1|0": 61 }, "I01 85 % → C01 P2; I04 60 % (20/33) → C02 P1");
+  // 2.ª entrega (2026-11-30): antes salía 61 por doble redondeo (60 % → 20/33 pts
+  // → 61 %); con 2 decimales el aspecto vale 19.8/33 y la celda da 60.
+  igual(r.celdas, { "0|1": 85, "1|0": 60 }, "I01 85 % → C01 P2; I04 60 % (19.8/33) → C02 P1");
   igual(r.sinCompetencia, ["ING-9-I99"], "indicador sin competencia en la malla");
   igual(r.sinPeriodo, 0, "todas con fecha");
 });

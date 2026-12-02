@@ -1,29 +1,26 @@
-import { doc, setDoc, getDoc, serverTimestamp } from 'firebase/firestore';
+import { doc, getDoc, runTransaction, serverTimestamp } from 'firebase/firestore';
 import { auth, db } from '../firebase.js';
+import { conTiempoLimite } from '../utils/vigilarEscritura.js';
+import { MINIMO_APROBATORIO, calcularResumenEstudiante, limpiarFlotante, normalizarNotasCompetencias, notaFinalPeriodo, rpInvalida } from '../utils/resumenCalificaciones.js';
+
+// E2d: topes únicos del expediente, compartidos por los dos escritores
+// (este servicio y nucleoPedagogicoService). Antes el timeline se recortaba a
+// 60 aquí y a 80 allá: cada guardado desde el Registro borraba las 61–80.
+export const TOPE_TIMELINE_EXPEDIENTE = 80;
+export const TOPE_EVIDENCIAS_EXPEDIENTE = 120;
 
 // ─── ID determinístico por estudiante dentro de un curso ──────────────────────
 export function estudianteDocId(cursoId, estId) {
   return `${cursoId}_${estId}`;
 }
 
-// ─── Calcula promedio final a partir de las notas del Registro ────────────────
+// ─── Promedio = la C.F. oficial del Registro (punto único de cálculo) ──────────
+// Recibe las notas tal como las ve el Registro (bloques). Antes había aquí una
+// copia de la regla que redondeaba la C.F. a 1 decimal en vez de a entero.
 function calcularPromedioDesdeNotas(notas) {
-  if (!notas?.competencias) return null;
-  const compAvgs = notas.competencias.map((comp) => {
-    const finals = comp.periodos.map((per) => {
-      const p = Number(per.p) || 0;
-      const rp = Number(per.rp) || 0;
-      return p >= 70 ? p : rp > 0 ? rp : p;
-    });
-    const validos = finals.filter((v) => v > 0);
-    return validos.length
-      ? Math.round((validos.reduce((a, b) => a + b, 0) / validos.length) * 10) / 10
-      : 0;
-  });
-  const cfValidos = compAvgs.filter((v) => v > 0);
-  return cfValidos.length
-    ? Math.round((cfValidos.reduce((a, b) => a + b, 0) / cfValidos.length) * 10) / 10
-    : null;
+  if (!notas?.competencias?.length) return null;
+  const { cf } = calcularResumenEstudiante(normalizarNotasCompetencias(notas, notas.competencias.length));
+  return cf > 0 ? cf : null;
 }
 
 // ─── Calcula % de asistencia de un estudiante ─────────────────────────────────
@@ -41,7 +38,7 @@ function calcularAsistenciaDesdeRegistro(asistenciaRegistro, estId) {
 }
 
 // ─── Construye lista de evaluaciones legibles desde las notas ─────────────────
-function buildEvaluaciones(notas, area) {
+export function buildEvaluaciones(notas, area) { // exportada para el test
   if (!notas?.competencias) return [];
   const hoy = new Date().toLocaleDateString('es-DO', {
     day: '2-digit', month: 'short', year: 'numeric',
@@ -52,18 +49,66 @@ function buildEvaluaciones(notas, area) {
       const p = Number(per.p);
       const rp = Number(per.rp);
       if (p > 0) {
+        // Final del período (punto único: RP < P no cuenta), sin ruido de coma
+        // flotante. Mismos campos y tipos que antes: calificacion sigue siendo texto.
+        const final = limpiarFlotante(notaFinalPeriodo(per));
         items.push({
           fecha: hoy,
           actividad: `Período ${pi + 1} — Competencia ${ci + 1}`,
           area,
-          calificacion: `${p}%`,
-          estado: p >= 70 ? 'Aprobado' : 'En riesgo',
-          observacion: rp > 0 ? `Recuperación: ${rp}%` : '',
+          calificacion: `${final}%`,
+          estado: final >= MINIMO_APROBATORIO ? 'Aprobado' : 'En riesgo',
+          observacion: rp > 0
+            ? `Recuperación: ${limpiarFlotante(rp)}%${rpInvalida(per) ? ' (menor que P: no cuenta hasta corregirla)' : ''}`
+            : '',
         });
       }
     });
   });
   return items;
+}
+
+// ─── Entradas del timeline que escribe el Registro ────────────────────────────
+/**
+ * ¿Es una entrada del Registro? Las nuevas llevan `origen: "registro"`. Las
+ * antiguas (sin origen) se reconocen por su forma, con las tres condiciones a
+ * la vez (criterio aprobado por César, 2026-12-01):
+ *  - evaluación: tipo «evaluacion», id «eval_c<n>_p<n>_<ts>» y título «Período N · Competencia M»;
+ *  - asistencia: tipo «asistencia», id «asis_<mes>_<ts>» y título «Asistencia …».
+ * Las del puente (tipo «evidencia», id de la evidencia) nunca cumplen. PURO.
+ */
+export const esEntradaDelRegistro = (e = {}) => {
+  if (e?.origen) return e.origen === 'registro';
+  const id = String(e?.id || '');
+  const titulo = String(e?.titulo || '');
+  if (e?.tipo === 'evaluacion' && /^eval_c\d+_p\d+_\d+$/.test(id) && /^Período \d+ · Competencia \d+$/.test(titulo)) return true;
+  if (e?.tipo === 'asistencia' && /^asis_.+_\d+$/.test(id) && /^Asistencia /.test(titulo)) return true;
+  return false;
+};
+
+/**
+ * Lo que el Registro escribe en el expediente: SOLO sus campos (promedio,
+ * asistenciaPct, evaluaciones y sus entradas del timeline). Sus entradas
+ * anteriores se quitan y se ponen las actuales (antes se duplicaban en cada
+ * «Guardar»); las de otros escritores se conservan. La identificación solo si
+ * trae valor; `observacion` solo si el Registro tiene una (nunca "" encima). PURO.
+ */
+export function datosExpedienteDelRegistro(previo = {}, {
+  docId, nombre, cursoId, cursoNombre, area, grado, promedio, asistenciaPct, evaluaciones, nuevoTimeline = [], observacion,
+} = {}) {
+  const ajenas = (previo?.timeline ?? []).filter((e) => !esEntradaDelRegistro(e));
+  const datos = {
+    promedio,
+    asistenciaPct,
+    evaluaciones,
+    timeline: [...nuevoTimeline, ...ajenas].slice(0, TOPE_TIMELINE_EXPEDIENTE),
+  };
+  const conValor = (v) => v !== undefined && v !== null && v !== '';
+  for (const [clave, valor] of Object.entries({ id: docId, nombre, cursoId, cursoNombre, area, grado })) {
+    if (conValor(valor)) datos[clave] = valor;
+  }
+  if (typeof observacion === 'string' ? observacion.trim() : conValor(observacion)) datos.observacion = observacion;
+  return datos;
 }
 
 // ─── Construye entradas de timeline para el estudiante ────────────────────────
@@ -72,15 +117,17 @@ function buildTimeline({ est, notas, asistenciaRegistro, cursoNombre, area }) {
   const hoy = new Date().toLocaleDateString('es-DO', {
     day: '2-digit', month: 'short', year: 'numeric',
   });
-  const ts = Date.now();
+  // id estable por período y competencia (antes llevaba Date.now() y se duplicaba)
 
   // Evaluaciones por período
   notas?.competencias?.forEach((comp, ci) => {
     comp.periodos.forEach((per, pi) => {
-      const valor = Number(per.p) || 0;
+      // Misma final del período que en las evaluaciones (no la P cruda)
+      const valor = Number(per.p) > 0 ? limpiarFlotante(notaFinalPeriodo(per)) : 0;
       if (valor > 0) {
         entries.push({
-          id: `eval_c${ci}_p${pi}_${ts}`,
+          id: `eval_c${ci}_p${pi}`,
+          origen: 'registro',
           fecha: hoy,
           tipo: 'evaluacion',
           titulo: `Período ${pi + 1} · Competencia ${ci + 1}`,
@@ -108,7 +155,8 @@ function buildTimeline({ est, notas, asistenciaRegistro, cursoNombre, area }) {
         Math.floor(flat.filter((x) => x === 'E').length / 2);
       const pct = Math.round((presentes / total) * 100);
       entries.push({
-        id: `asis_${mes}_${ts}`,
+        id: `asis_${mes}`,
+        origen: 'registro',
         fecha: hoy,
         tipo: 'asistencia',
         titulo: `Asistencia ${mes}`,
@@ -136,7 +184,7 @@ export async function escribirExpedienteDesdeRegistro({
   grado,
   estudiantesModificados = null,
 }) {
-  if (!auth?.currentUser || !db) return;
+  if (!auth?.currentUser || !db) return { fallidos: [] };
   const uid = auth.currentUser.uid;
 
   // Si se pasa una lista de IDs modificados, solo actualizar esos estudiantes
@@ -145,12 +193,13 @@ export async function escribirExpedienteDesdeRegistro({
     ? estudiantes.filter((est) => filtro.has(est.id))
     : estudiantes;
 
-  if (estudiantesAActualizar.length === 0) return;
+  if (estudiantesAActualizar.length === 0) return { fallidos: [] };
 
   const writes = estudiantesAActualizar.map(async (est) => {
     const docId = estudianteDocId(cursoId, est.id);
     const notas = notasEstudiantes?.[est.id] ?? null;
-    const promedio = calcularPromedioDesdeNotas(notas) ?? est.promedio ?? null;
+    // La C.F. del Registro o null; nunca el promedio guardado en el documento del curso
+    const promedio = calcularPromedioDesdeNotas(notas);
     const asistenciaPct =
       calcularAsistenciaDesdeRegistro(asistenciaRegistro, est.id) ??
       est.asistencia ??
@@ -162,41 +211,64 @@ export async function escribirExpedienteDesdeRegistro({
 
     const ref = doc(db, 'usuarios', uid, 'expedientesEstudiantes', docId);
 
-    // Leer timeline existente para hacer merge (max 60 entradas)
-    let timelinePrevio = [];
-    try {
-      const snap = await getDoc(ref);
-      if (snap.exists()) timelinePrevio = snap.data().timeline ?? [];
-    } catch { /* sin acceso previo, empezar limpio */ }
-
-    // Deduplicar por id y truncar
-    const idsNuevos = new Set(nuevoTimeline.map((e) => e.id));
-    const merged = [
-      ...nuevoTimeline,
-      ...timelinePrevio.filter((e) => !idsNuevos.has(e.id)),
-    ].slice(0, 60);
-
-    await setDoc(
-      ref,
-      {
-        id: docId,
-        nombre: est.nombre,
-        cursoId,
-        cursoNombre,
-        area,
-        grado,
-        promedio,
-        asistenciaPct,
-        evaluaciones,
-        observacion: observaciones?.[est.id] ?? '',
-        timeline: merged,
-        actualizadoEn: serverTimestamp(),
-      },
-      { merge: true }
-    );
+    // E2d: leer → fusionar → escribir en una transacción. Si otro escritor
+    // (evidencias, otra pestaña) cambia el documento, Firestore repite la fusión
+    // con lo nuevo: nadie borra lo que agregó el otro. Sin conexión rechaza.
+    // E2c (auditoría 2026-11-27): si la lectura falla NO se escribe (con merge,
+    // el timeline se reemplazaría solo con las entradas nuevas). El error
+    // rechaza: allSettled lo cuenta como fallido y E2 lo deja pendiente.
+    await runTransaction(db, async (tx) => {
+      const snap = await tx.get(ref);
+      tx.set(
+        ref,
+        {
+          ...datosExpedienteDelRegistro(snap.exists() ? snap.data() : {}, {
+            docId, nombre: est.nombre, cursoId, cursoNombre, area, grado,
+            promedio, asistenciaPct, evaluaciones, nuevoTimeline, observacion: observaciones?.[est.id],
+          }),
+          actualizadoEn: serverTimestamp(),
+        },
+        { merge: true }
+      );
+    });
   });
 
-  await Promise.allSettled(writes);
+  // E2 (auditoría 2026-11-27): antes allSettled descartaba los fallos.
+  const resultados = await Promise.allSettled(writes);
+  const fallidos = [];
+  resultados.forEach((r, i) => {
+    if (r.status === 'rejected') {
+      fallidos.push(estudiantesAActualizar[i].id);
+      console.error('[expediente] No se actualizó el expediente de', estudiantesAActualizar[i].id, r.reason);
+    }
+  });
+  return { fallidos };
+}
+
+/**
+ * E2: escribe el expediente con tiempo límite y NUNCA lanza ni se queda esperando.
+ * Devuelve { estado: 'ok' | 'parcial' | 'sin_conexion' | 'error', pendientes: [ids] }.
+ * Los pendientes son los estudiantes que hay que volver a marcar como modificados.
+ */
+export async function escribirExpedienteConLimite(params, { esperaMs = 10000 } = {}) {
+  const todos = params.estudiantesModificados ?? (params.estudiantes || []).map((e) => e.id);
+  // 2026-12-01: sin el cálculo desde los indicadores «listo» el expediente no se
+  // escribe (ni vacío ni con el promedio del documento del curso); quedan pendientes.
+  if (params.estadoCalculo && params.estadoCalculo !== 'listo') {
+    return { estado: 'omitido', pendientes: todos };
+  }
+  try {
+    const r = await conTiempoLimite(escribirExpedienteDesdeRegistro(params), esperaMs);
+    if (r.vencido) {
+      console.warn('[expediente] Sin confirmar tras', esperaMs, 'ms; quedan pendientes', todos);
+      return { estado: 'sin_conexion', pendientes: todos };
+    }
+    const fallidos = r.valor?.fallidos ?? [];
+    return { estado: fallidos.length ? 'parcial' : 'ok', pendientes: fallidos };
+  } catch (error) {
+    console.error('[expediente] No se actualizó el expediente:', error);
+    return { estado: 'error', pendientes: todos };
+  }
 }
 
 // ─── Lee el expediente de un estudiante ──────────────────────────────────────

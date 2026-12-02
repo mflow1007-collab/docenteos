@@ -88,4 +88,16 @@ assert.match(foto, /guardarNombresEnCurso\(/);
 assert.doesNotMatch(foto, /setEstudiantesExtra/, "la foto no puede quedarse solo en pantalla");
 console.log("✓ foto y lista pegada se guardan en el curso");
 
+// 7. Ningún número estimado: las notas, faltas y tendencias no se sacan del promedio
+const ficha = readFileSync(new URL("../src/pages/EstudianteDetallePage.jsx", import.meta.url), "utf8");
+for (const [nombre, texto] of [["EstudiantesPage", pagina], ["EstudianteDetallePage", ficha]]) {
+  for (const [patron, motivo] of [
+    [/(promedio|promedioNum)\s*[-+]\s*\d/, "una nota sacada del promedio ± un número"],
+    [/12\s*-\s*Math\.round/, "faltas inventadas"],
+    [/vs período anterior/, "comparación sin dato anterior"],
+    [/tendenciaValor/, "tendencia inventada"],
+  ]) assert.ok(!patron.test(texto), `${nombre}: ${motivo}`);
+}
+console.log("✓ Estudiantes y la ficha no inventan números");
+
 console.log("\nEstudiantes reales: todo en orden");

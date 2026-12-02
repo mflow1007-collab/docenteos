@@ -874,6 +874,21 @@ export const validarPonderacion = (instrumentos = []) => {
 export const ESTADOS_RESULTADO = ["evaluado", "pendiente", "no_entrego"];
 
 /** ID determinista: un resultado por estudiante por instrumento (re-evaluar sobreescribe). */
+/** Redondeo a 2 decimales (sin ruido de coma flotante). */
+export const dosDecimales = (valor) => Math.round((Number(valor) + Number.EPSILON) * 100) / 100;
+
+/**
+ * Regla 12: una nota a mano y el cálculo automático solo son «distintos» si
+ * difieren al redondear a entero (31 a mano vs 30.53 automático = iguales).
+ * Si alguno no es número, se comparan tal cual.
+ */
+export const distintosAlEntero = (a, b) => {
+  const na = Number(a), nb = Number(b);
+  const numero = (v, n) => v !== "" && v !== null && v !== undefined && Number.isFinite(n);
+  if (numero(a, na) && numero(b, nb)) return Math.round(na) !== Math.round(nb);
+  return a !== b;
+};
+
 export const crearResultadoId = (instrumentoId, estudianteId) =>
   `${instrumentoId}__${estudianteId}`;
 
@@ -923,7 +938,9 @@ export const construirResultadoInstrumento = ({
     puntaje = Math.min(puntajeMaximo, Math.max(0, puntaje));
   }
 
-  const porcentaje = puntaje === null ? null : Math.round((puntaje / puntajeMaximo) * 100);
+  // 2.ª entrega (2026-11-30): 2 decimales; la única ronda a entero es la celda
+  // de la C.F. (celdasDesdeIndicadores)
+  const porcentaje = puntaje === null ? null : dosDecimales((puntaje / puntajeMaximo) * 100);
 
   return {
     resultadoId: crearResultadoId(instrumentoId, estudianteId),
@@ -1080,7 +1097,7 @@ export const consolidarNotaEstudiante = ({ instrumentos = [], resultados = [] })
   const esParcial = pendientes.length > 0 && evaluados.length > 0;
   // Nota sobre lo evaluado (los pendientes no bajan la nota — regla 11)
   const valorCalculado = ponderacionEvaluada > 0
-    ? Math.round((puntosPonderados / ponderacionEvaluada) * 100)
+    ? dosDecimales((puntosPonderados / ponderacionEvaluada) * 100)
     : null;
 
   return {
@@ -1155,7 +1172,7 @@ export const consolidarNotaAspecto = ({ aspecto, instrumentos = [], resultados =
     puntajeMaximo,
     valorCalculadoPuntos: consolidado.valorCalculado === null
       ? null
-      : Math.round((consolidado.valorCalculado / 100) * puntajeMaximo),
+      : dosDecimales((consolidado.valorCalculado / 100) * puntajeMaximo),
   };
 };
 
@@ -1210,8 +1227,8 @@ export const aplicarRecalculoRegistro = (registroPrevio, consolidado, ahora = ne
       valorCalculado: nuevoCalculado,
       esParcial: consolidado.esParcial,
       origenResultados: consolidado.origenResultados,
-      desactualizado: base.valorFinal !== nuevoCalculado,
-      notificarDocente: base.valorFinal !== nuevoCalculado,
+      desactualizado: distintosAlEntero(base.valorFinal, nuevoCalculado),
+      notificarDocente: distintosAlEntero(base.valorFinal, nuevoCalculado),
       ultimaActualizacionAutomatica: ahora,
       updatedAt: ahora,
     };
@@ -1246,7 +1263,7 @@ export const aplicarNotaEnCelda = (celdaPrevia = {}, nuevaNota, meta = {}) => {
   const tieneValor = celda.p !== "" && celda.p !== null && celda.p !== undefined;
   const esManual = Boolean(celda.ajusteManual) || (tieneValor && celda.fuente !== "instrumentos");
 
-  if (esManual && Number(celda.p) !== Number(nuevaNota)) {
+  if (esManual && distintosAlEntero(celda.p, nuevaNota)) {
     return {
       ...celda,
       ajusteManual: true,

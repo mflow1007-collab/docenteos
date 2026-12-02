@@ -9,6 +9,7 @@
  * Verificación: scripts/test-bloques-competencia.mjs
  */
 import { COMP_BLOQUES_MAP, COMP_DESCRIPCIONES } from "../constants/registroCodigos.js";
+import { MINIMO_APROBATORIO, limpiarFlotante, notaFinalPeriodo } from "./resumenCalificaciones.js";
 
 // Orden de las columnas impresas. `numeros` = número de la CE (CE-LEI4, CE-LEI7…)
 const BLOQUES_REGISTRO = [[1], [2, 3], [4, 7], [5, 6]];
@@ -101,30 +102,28 @@ export const columnasDelRegistro = (competencias = [], { nivel = "", area = "" }
 
 const lleno = (v) => v !== "" && v !== null && v !== undefined;
 const conNota = (celda) => lleno(celda?.p) || lleno(celda?.rp);
-const notaFinal = ({ p, rp }) => { // misma regla de calcularResumenEstudiante
-  const np = Number(p) || 0;
-  const nrp = Number(rp) || 0;
-  return np >= 70 ? np : nrp > 0 ? nrp : np;
-};
-const media = (lista) => Math.round(lista.reduce((a, b) => a + b, 0) / lista.length);
+// Promedio EXACTO: antes se redondeaba a entero y borraba los decimales del bloque
+// (Art. 49-50: se redondea una sola vez, en la C.F.). Hoy la unión es solo vista
+// (registroVista.js): no cambia lo ya guardado.
+const media = (lista) => limpiarFlotante(lista.reduce((a, b) => a + b, 0) / lista.length);
 
 /**
  * Une las celdas de un bloque en un período. Una sola con nota: queda igual. Dos:
  * promedio, y `separadas` conserva lo que había. Con alguna puesta a mano, la unión
  * cuenta como puesta a mano (regla 12: el cálculo no la pisa).
  */
-const unirCeldas = (celdas) => {
+export const unirCeldas = (celdas) => {
   const llenas = celdas.filter(({ celda }) => conNota(celda));
   if (!llenas.length) return { p: "", rp: "" };
   if (llenas.length === 1) return llenas[0].celda;
   const todas = llenas.map(({ celda }) => celda);
   const aMano = todas.filter((c) => c.ajusteManual || c.fuente !== "instrumentos");
   const p = media(todas.map((c) => Number(c.p) || 0));
-  const final = media(todas.map(notaFinal));
+  const final = media(todas.map(notaFinalPeriodo));
   const unida = {
     // Con P del bloque ≥ 70 la RP no cuenta: la recuperación ya ganada va en P
-    p: p >= 70 ? final : p,
-    rp: p < 70 && todas.some((c) => lleno(c.rp)) ? final : "",
+    p: p >= MINIMO_APROBATORIO ? final : p,
+    rp: p < MINIMO_APROBATORIO && todas.some((c) => lleno(c.rp)) ? final : "",
     separadas: llenas.map(({ celda, indice }) => ({
       competencia: indice + 1, p: celda.p ?? "", rp: celda.rp ?? "", ajusteManual: Boolean(celda.ajusteManual),
     })),

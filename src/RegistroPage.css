@@ -1068,6 +1068,8 @@
 }
 .rg-input-rp { border-color: #fbbf24; background: #fefce8; }
 .rg-input-rp:focus { border-color: #d97706; box-shadow: 0 0 0 2px rgba(217,119,6,.2); background: #fef9c3; }
+.rg-input-rp-error, .rg-input-rp-error:focus { border-color: #dc2626; background: #fef2f2; }
+.rg-rp-aviso { display: block; font-size: 10px; font-weight: 700; color: #b91c1c; line-height: 1.2; }
 .rg-input-extra { width: 42px; border-color: #a78bfa; background: #f5f3ff; }
 .rg-input-extra:focus { border-color: #7c3aed; box-shadow: 0 0 0 2px rgba(124,58,237,.2); }
 .rg-na { color: #9ca3af; font-size: .85rem; }
@@ -1082,6 +1084,7 @@
 .rg-estado-completiva     { color: #b45309; background: #fef3c7 !important; }
 .rg-estado-extraordinaria { color: #7c3aed; background: #ede9fe !important; }
 .rg-estado-reprobado      { color: #be123c; background: #fee2e2 !important; }
+.rg-estado-pendiente-de-completiva { color: #b45309; background: #fef3c7 !important; }
 
 /* Leyenda */
 .rg-leyenda {
@@ -1095,6 +1098,7 @@
   color: #374151;
 }
 .rg-leyenda span { white-space: nowrap; }
+.rg-leyenda .rg-leyenda-rp { white-space: normal; flex-basis: 100%; }
 
 /* ══════════════════════════════════════════════════
    ASISTENCIA — MESES
@@ -1236,6 +1240,8 @@
 .rs-estado-completiva     { color: #0369a1; }
 .rs-estado-extraordinaria { color: #7c3aed; }
 .rs-estado-reprobado      { color: #be123c; }
+/* 2.ª entrega: mismo color que «Estudiantes en riesgo» (.rs-riesgo-cf) */
+.rs-estado-pendiente-de-completiva { color: #b45309; }
 .rs-obs-input {
   width: 100%;
   border: 1px solid #e2e8f0;
@@ -1350,6 +1356,7 @@
 }
 .registro-msg-guardado.ok    { background: rgba(220, 252, 231, 0.25); border: 1px solid #86efac; color: #dcfce7; }
 .registro-msg-guardado.error { background: rgba(254, 226, 226, 0.25); border: 1px solid #fca5a5; color: #fee2e2; }
+.registro-msg-cerrar { margin-left: 10px; background: none; border: none; color: inherit; font-size: 16px; font-weight: 700; cursor: pointer; }
 @keyframes fadeInMsg {
   from { opacity: 0; transform: translateY(-6px); }
   to   { opacity: 1; transform: translateY(0); }

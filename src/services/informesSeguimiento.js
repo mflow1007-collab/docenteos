@@ -17,9 +17,10 @@ import { agregarResultadosPorIndicador, consolidarNotaAspecto, nivelLogroDesdePo
 import { ETIQUETAS_ENTREGA, fechaDeActividad } from "./actividadesPlan.js";
 import { CALENDARIOS_ESCOLARES, calendarioParaFecha, proximaEntregaReportes } from "../data/calendarioEscolarMINERD.js";
 import {
-  aplicarCeldasIndicadores, calcularResumenEstudiante, celdasDesdeIndicadores, normalizarNotasCompetencias, notasConCalculoAceptado,
+  calcularResumenEstudiante, celdasDesdeIndicadores, mostrarPeriodo, normalizarNotasCompetencias, notasConCalculoAceptado,
 } from "../utils/resumenCalificaciones.js";
-import { columnasDelRegistro, notasDelRegistro } from "../utils/bloquesCompetencia.js";
+import { columnasDelRegistro } from "../utils/bloquesCompetencia.js";
+import { notasCalculadas, vistaEnColumnas } from "../utils/registroVista.js";
 import { escHtml } from "../utils/html.js";
 import { depurarDatosLegado } from "../utils/idEstudiante.js";
 
@@ -61,6 +62,24 @@ export const notasPorIndicador = ({ aspectos = [], notas = [], ids = [] } = {}) 
 };
 
 /**
+ * Estado del cálculo de la C.F. para el informe, con las reglas de Mi Registro:
+ * registro sin leer o cualquier lectura del cálculo fallida → «error» (con motivo);
+ * sin malla → «listo» sin celdas automáticas. PURO.
+ */
+export const estadoCfInforme = ({ errores = {}, competencias = [] } = {}) => {
+  if (errores.calificaciones) return { estado: "error", motivo: "no se pudo leer el registro" };
+  if (errores.malla) return { estado: "error", motivo: "no se pudo leer la malla del curso" };
+  if (!competencias.length) return { estado: "listo", motivo: "", sinMalla: true };
+  const fallidas = [
+    errores.registro && "notas por indicador",
+    errores.resultados && "resultados",
+    errores.instrumentos && "instrumentos",
+  ].filter(Boolean);
+  if (fallidas.length) return { estado: "error", motivo: `no se pudieron leer: ${fallidas.join(", ")}` };
+  return { estado: "listo", motivo: "" };
+};
+
+/**
  * C.F. del Registro › Calificaciones con el mismo cálculo de esa página. Solo la
  * fila del estudiante (ids[0], la que muestra el Registro): un id legado como
  * «est-1» puede ser de otro (F7).
@@ -69,18 +88,22 @@ export const notasPorIndicador = ({ aspectos = [], notas = [], ids = [] } = {}) 
  * indicador, igual que al abrir el Registro (sin pisar lo puesto a mano), y se
  * explica de dónde sale cada celda.
  */
-export const cfDelRegistro = ({ registroCalificaciones = null, ids = [], indicadores = null } = {}) => {
+export const cfDelRegistro = ({ registroCalificaciones = null, ids = [], indicadores = null, estado = null } = {}) => {
+  // Mismo estado que Mi Registro (lectura del registro + estadoCalculoCF): si el
+  // cálculo no está «listo», ni nota ni situación; solo el motivo (2026-12-02).
+  if (estado && estado.estado !== "listo") {
+    return { cf: null, situacion: null, sinDatos: true, motivo: estado.motivo || "el cálculo aún no está listo" };
+  }
   const propio = String(ids.filter(Boolean)[0] || "");
   const guardadas = registroCalificaciones?.notasEstudiantes?.[propio] || null;
   // Mismas columnas que el Registro: los bloques de competencias del registro oficial
+  // (registroVista: guardado por competencia, cálculo en memoria, vista en bloques)
   const registro = columnasDelRegistro(indicadores?.competencias || [], { nivel: indicadores?.nivel, area: indicadores?.area });
   const competencias = registro.columnas;
   let notas = guardadas;
   if (competencias.length) {
-    const { celdas } = celdasDesdeIndicadores({ ...indicadores, competencias, ids });
-    const previas = notasDelRegistro(guardadas, registro);
-    const cantidad = Math.max(competencias.length, previas?.competencias?.length || 0);
-    notas = aplicarCeldasIndicadores(previas, celdas, cantidad).notas;
+    const { celdas } = celdasDesdeIndicadores({ ...indicadores, ids });
+    notas = vistaEnColumnas(notasCalculadas(guardadas, { registro, celdas }), registro);
   }
   if (!notas) return null;
   const normalizadas = normalizarNotasCompetencias(notas, notas?.competencias?.length || 4);
@@ -93,7 +116,7 @@ export const cfDelRegistro = ({ registroCalificaciones = null, ids = [], indicad
   const desdeIndicadores = [], aMano = [], distintas = [];
   normalizadas.competencias.forEach((comp, ci) => comp.periodos.forEach((per, pi) => {
     if (per.p === "" || per.p === null || per.p === undefined) return;
-    if (per.desactualizado) distintas.push({ celda: nombreCelda(ci, pi), aMano: Number(per.p), calculo: per.valorCalculado });
+    if (per.desactualizado) distintas.push({ celda: nombreCelda(ci, pi), aMano: mostrarPeriodo(per.p), calculo: mostrarPeriodo(per.valorCalculado) });
     if (per.origenCelda === "indicadores" && per.fuente === "instrumentos" && !per.ajusteManual) desdeIndicadores.push(nombreCelda(ci, pi));
     else aMano.push(nombreCelda(ci, pi));
   }));
@@ -146,10 +169,14 @@ export const construirInformeFamilia = ({
   const pendientes = conNota.filter((a) =>
     (a.estado === "no_entrego" && !a.nota) || (a.estado === "pendiente" && a.fecha && hoy && a.fecha <= hoy));
 
-  // F7: la C.F. se pone al día con las notas por indicador (si se pudo leer todo)
-  const puedeCalcular = competencias.length && !errores.registro && !errores.resultados && !errores.instrumentos;
-  const cf = errores.calificaciones ? null : cfDelRegistro({
-    registroCalificaciones, ids,
+  // F7: la C.F. con el MISMO estado que Mi Registro. Una lectura fallida (registro,
+  // malla, notas por indicador, resultados o instrumentos) da «error»: sin número
+  // (antes caía a las celdas guardadas, una instantánea). Sin malla = «listo» sin
+  // celdas automáticas (las notas guardadas, como en el Registro).
+  const estadoCF = estadoCfInforme({ errores, competencias });
+  const puedeCalcular = estadoCF.estado === "listo" && competencias.length > 0;
+  const cf = cfDelRegistro({
+    registroCalificaciones, ids, estado: estadoCF,
     indicadores: puedeCalcular ? { competencias, aspectos, instrumentos, resultados, notas, nivel, area: asignatura } : null,
   });
   const promedioIndicadores = indicadores.length
@@ -163,8 +190,8 @@ export const construirInformeFamilia = ({
     cf,
     // Aviso visible cuando las dos notas del Registro no dicen lo mismo; con la
     // C.F. calculada desde los indicadores (F7) la diferencia se explica celda a celda
-    notasNoCoinciden: Boolean(cf && promedioIndicadores !== null && Math.abs(cf.cf - promedioIndicadores) >= 1),
-    cfSinMalla: Boolean(cf && !puedeCalcular),
+    notasNoCoinciden: Boolean(cf?.cf && promedioIndicadores !== null && Math.abs(cf.cf - promedioIndicadores) >= 1),
+    cfSinMalla: Boolean(cf?.cf && !puedeCalcular),
     promedioIndicadores,
     actividades: conNota,
     pendientes,
@@ -201,7 +228,9 @@ export const textoInformeFamilia = (inf) => {
   }
   l.push("");
   l.push("## Calificación por competencias (Registro › Calificaciones)");
-  l.push(inf.cf ? `- C.F.: ${inf.cf.cf} · ${inf.cf.situacion}.` : "- Sin calificación por competencias registrada.");
+  l.push(inf.cf?.cf
+    ? `- C.F.: ${inf.cf.cf} · ${inf.cf.situacion}.`
+    : inf.cf?.motivo ? `- C.F.: sin datos (no se pudo calcular: ${inf.cf.motivo}).` : "- C.F.: sin datos (sin calificación por competencias registrada).");
   l.push(...lineasOrigenCF(inf).map((t) => `- ${t}`));
   l.push("");
   l.push("## Pendientes");
@@ -230,7 +259,7 @@ export const textoInformeFamilia = (inf) => {
 /** De dónde sale la C.F. y por qué no coincide con el promedio por indicador (F7). */
 export const lineasOrigenCF = (inf) => {
   const cf = inf.cf;
-  if (!cf) return [];
+  if (!cf?.cf) return [];
   if (inf.cfSinMalla || !cf.aMano) {
     return inf.notasNoCoinciden
       ? [`Aviso: la C.F. (${cf.cf}) no coincide con el promedio por indicador (${inf.promedioIndicadores} %). Sin malla oficial del curso no se puede calcular desde los indicadores.`]

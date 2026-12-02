@@ -24,6 +24,7 @@ import { obtenerAspectosPorPlanificacion, prepararNotasDeResultado } from "./reg
 import { prepararEvidenciaDeResultado, retirarEvidenciaDeResultado } from "./evidenciasService.js";
 import { sincronizarEvaluacionesPedagogicas } from "./nucleoPedagogicoService.js";
 import { ponerEnLote, repartirEnLotes } from "../utils/lotesFirestore.js";
+import { invalidarCacheAvance } from "./avanceCurricularService.js";
 import { writeBatch } from "firebase/firestore";
 import { db, guardarEvidenciasLocales } from "../firebase.js";
 
@@ -230,6 +231,11 @@ export const evaluarYRegistrar = async ({ instrumento, aplicaciones = [], claseT
       lote.forEach((g) => fallo(g.aplicacion, error));
     }
   }
+  // Resultados nuevos: la caché de resultados (avanceCurricularService) queda
+  // vieja. Se vacía siempre que se intentó escribir, aunque un lote fallara: la
+  // siguiente lectura va a Firestore (2026-12-02). Es la única ruta que escribe
+  // instrumentoResultados (Instrumentos, Modo Aula y Actividades pasan por aquí).
+  if (preparados.length) invalidarCacheAvance();
   guardarEvidenciasLocales(guardados.map((g) => g.evidencia).filter(Boolean));
 
   // Nota quitada (pendiente): su evidencia se retira, no se borra
@@ -267,7 +273,19 @@ export const evaluarYRegistrar = async ({ instrumento, aplicaciones = [], claseT
           detalle: { fuente: "evaluar-y-registrar", claseId: resultado.claseId },
         },
       })),
-    }).catch((error) => ({ avisos: [`el resumen del registro no se guardó: ${error.message}`] }));
+    }).catch((error) => {
+      // E2d-2: un fallo inesperado del puente también se avisa por estudiante.
+      // No se sabe qué llegó a guardarse: se nombran el resumen y el expediente.
+      console.error("[evaluarYRegistrar] Puente legacy falló:", error);
+      return {
+        avisos: evaluados.map(({ aplicacion, resultado }) => ({
+          estudianteId: resultado.estudianteId,
+          nombre: resultado.estudianteNombre || aplicacion.estudianteNombre || aplicacion.estudianteId,
+          fallosNube: ["resumen", "expediente"],
+        })),
+      };
+    });
+    // E2d-2: avisos por estudiante { estudianteId, nombre, fallosNube } → mensajeAvisosExpediente
     avisos.push(...(legado?.avisos || []));
   }
 

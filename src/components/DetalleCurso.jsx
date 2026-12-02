@@ -9,6 +9,7 @@ import { enriquecerCursoInicial } from "../utils/cursoUtils.js";
 import { clasesDelDia, nombreHora, proximaClase } from "../utils/horarioSemanal.js";
 import { fechaLocalISO } from "../services/hiloPedagogico.js";
 import HorarioSemanal from "./HorarioSemanal.jsx";
+import { contarPorTramo, mostrarPromedio, tienePromedio } from "../utils/promediosCurso.js";
 
 function DetalleCurso({ curso, cursos = [], onGuardarHorarios, onVolver, onEditarCurso, onActualizarCurso, onEliminarCurso, initialTab = "Resumen", onIrA = () => {} }) {
   const claveDiaHorario = `docenteos_detalle_dia_horario_${curso?.id || "curso-fallback"}`;
@@ -92,7 +93,7 @@ function DetalleCurso({ curso, cursos = [], onGuardarHorarios, onVolver, onEdita
         grado:               data.nivel || "Secundaria",
         estudiantesEnRiesgo: (data.enRiesgo || []).map((e) => ({
           nombre: e.nombre,
-          cf:     e.promedio ?? 0,
+          cf:     e.promedio ?? null, // sin notas: «sin calificaciones registradas», no 0
         })),
         promedioGrupo: data.promedio ?? null,
       });
@@ -188,22 +189,14 @@ function DetalleCurso({ curso, cursos = [], onGuardarHorarios, onVolver, onEdita
 
   const estudiantesDetalle = data.estudiantesDetalle || [];
   const totalEstudiantes = data.estudiantes || estudiantesDetalle.length || 0;
-  const conteosGrado = estudiantesDetalle.reduce(
-    (acum, estudiante) => {
-      if (estudiante.promedio >= 90) acum.excelente += 1;
-      else if (estudiante.promedio >= 70) acum.bueno += 1;
-      else if (estudiante.promedio >= 60) acum.regular += 1;
-      else acum.riesgo += 1;
-      return acum;
-    },
-    { excelente: 0, bueno: 0, regular: 0, riesgo: 0 }
-  );
+  // Sin nota: a «sinNotas», nunca a «en riesgo»
+  const conteosGrado = contarPorTramo(estudiantesDetalle);
 
   const estudiantesConNota = estudiantesDetalle.filter((e) => e.promedio !== null && e.promedio !== undefined);
   const promedioGeneral =
     estudiantesConNota.length > 0
       ? Math.round(estudiantesConNota.reduce((acum, e) => acum + Number(e.promedio), 0) / estudiantesConNota.length)
-      : (data.promedio || 0);
+      : (tienePromedio(data.promedio) ? data.promedio : null); // sin estudiantes con nota: «—», nunca 0
   const metaGrado = 80;
   const radio = 88;
   const circunferencia = 2 * Math.PI * radio;
@@ -443,7 +436,7 @@ function DetalleCurso({ curso, cursos = [], onGuardarHorarios, onVolver, onEdita
               <div className="donut-summary">
                 <div>
                   <span>Promedio general del curso</span>
-                  <strong>{promedioGeneral}%</strong>
+                  <strong>{mostrarPromedio(promedioGeneral, "%")}</strong>
                 </div>
                 <div>
                   <span>Meta del grado</span>

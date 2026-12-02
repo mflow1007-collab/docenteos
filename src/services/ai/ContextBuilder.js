@@ -97,6 +97,19 @@ const MAX_TOKENS = {
 
 // ─── Constructores por acción ─────────────────────────────────────────────────
 
+/**
+ * Línea de un estudiante en riesgo para la IA. Sin C.F. (null): «sin
+ * calificaciones registradas», nunca «CF 0» ni «CF null» (2026-12-02). PURO.
+ */
+export const lineaEstudianteEnRiesgo = (e = {}) => {
+  const sinCF = e.cf === null || e.cf === undefined || e.cf === "";
+  const partes = [sinCF ? "sin calificaciones registradas" : `CF ${e.cf}`];
+  if (e.competenciasDebiles?.length) partes.push(`Débil en: ${e.competenciasDebiles.join(", ")}`);
+  if (e.asistencia) partes.push(`Asist: ${e.asistencia}%`);
+  if (e.observacion) partes.push(trim(e.observacion, 60));
+  return `- ${e.nombre}: ${partes.join(" | ")}`;
+};
+
 const BUILDERS = {
 
   // ── 1. generar_planificacion ────────────────────────────────────────────────
@@ -299,13 +312,7 @@ const BUILDERS = {
       codigosCompetencias,
     } = data;
 
-    const estudiantesTexto = estudiantesEnRiesgo.slice(0, 20).map((e) => {
-      const partes = [`CF ${e.cf}`];
-      if (e.competenciasDebiles?.length) partes.push(`Débil en: ${e.competenciasDebiles.join(", ")}`);
-      if (e.asistencia) partes.push(`Asist: ${e.asistencia}%`);
-      if (e.observacion) partes.push(trim(e.observacion, 60));
-      return `- ${e.nombre}: ${partes.join(" | ")}`;
-    }).join("\n");
+    const estudiantesTexto = estudiantesEnRiesgo.slice(0, 20).map(lineaEstudianteEnRiesgo).join("\n");
 
     const prompt = compact(
       "Genera un diagnóstico pedagógico y plan de apoyo para los estudiantes en riesgo.",

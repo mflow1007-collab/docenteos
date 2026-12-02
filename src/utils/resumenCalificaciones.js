@@ -31,45 +31,167 @@ export function normalizarNotasCompetencias(notas, cantidadCompetencias = 4) {
   };
 }
 
+// ═══ PUNTO ÚNICO DE LAS REGLAS DE CALIFICACIÓN (Ordenanza 04-2023) ═══════════
+// Toda la app calcula con estas funciones: Registro, informe a la familia,
+// expediente, bloques. No copiar la regla en otro sitio.
+//
+// NIVEL SECUNDARIO (lo que está implementado):
+//   - Mínimo aprobatorio 70 por período (Art. 47) y en la final (Art. 50).
+//   - Final de cada bloque = promedio de las finales de sus períodos (Art. 49),
+//     con TODOS sus decimales (73,75 se muestra y se calcula como 73,75).
+//   - C.F. = promedio de los bloques, redondeado UNA sola vez al final (Art. 50).
+//   - Completiva = 50 % C.F. + 50 % examen (Art. 51); extraordinaria = 30 % C.F.
+//     + 70 % examen (Art. 52). La C.F. que entra es la entera oficial del Art. 50;
+//     la suma se redondea una vez, nunca cada parte por separado.
+//   - RP (Art. 48 Párrafo I): va la SUMA del período más lo obtenido en la
+//     recuperación, y esa suma es la final del período. La pantalla lo rotula y
+//     avisa si RP < P. Medido el 2026-12-01: 0 RP capturadas en toda la base, así
+//     que no hubo nada que convertir (decisión de César).
+//
+// NIVEL PRIMARIO (NO implementado, decisión de César 2026-12-01): el mínimo es
+// 65 (Art. 30 y 37) y la RP REEMPLAZA al período (Art. 30 inciso e), p. ej.
+// (RP1 + P2 + RP3 + P4) / 4. Hoy la app aplica a TODOS los niveles el 70 y el
+// reemplazo: en Primaria el mínimo sale mal. Arreglarlo antes de que entren
+// docentes de Primaria.
+
+export const MINIMO_APROBATORIO = 70; // Secundaria (Art. 47 y 50). Primaria: 65, ver arriba
+
+/**
+ * Redondeo oficial (Art. 50): ,5 sube (decisión de César, 2026-12-01). Se usa
+ * UNA vez, sobre el valor exacto. El 1e-9 solo quita el ruido de coma flotante
+ * (p. ej. 69,49999999999999 que en realidad es 69,5); ninguna nota real cae a
+ * menos de una milésima de ,5.
+ */
+export const redondearOficial = (valor) => Math.round(Number(valor) + 1e-9);
+
+/**
+ * Quita el residuo de coma flotante SIN redondear la nota: deja 12 cifras
+ * significativas (60.754999999999995 → 60.755; 81,5 sigue 81,5). Ninguna nota
+ * real usa tantas cifras: lo que se pierde es solo ruido de la división.
+ */
+export const limpiarFlotante = (valor) => {
+  const n = Number(valor);
+  return Number.isFinite(n) ? Number(n.toPrecision(12)) : n;
+};
+
+/**
+ * RP inválida (Art. 48 Párrafo I): en la RP va P + lo obtenido en la
+ * recuperación, así que nunca puede ser menor que P. Mientras lo sea, NO cuenta
+ * (decisión de César, 2026-12-01): la final del período se queda en P y la
+ * casilla sigue marcada en rojo hasta que el docente la corrija.
+ */
+export const rpInvalida = ({ p, rp } = {}) => {
+  if (rp === "" || rp === null || rp === undefined || !Number.isFinite(Number(rp))) return false;
+  return Number(rp) < (Number(p) || 0);
+};
+
+/**
+ * Final de UN período (Secundaria, Art. 48 Párrafo I): P si llega al mínimo; si
+ * no, la RP escrita, que ya es P + lo obtenido en la recuperación; si no hay RP,
+ * P. Una RP menor que P es inválida (rpInvalida) y no cuenta: queda P.
+ */
+export const notaFinalPeriodo = ({ p, rp } = {}) => {
+  const np = Number(p) || 0;
+  const nrp = Number(rp) || 0;
+  if (np >= MINIMO_APROBATORIO) return np;
+  if (nrp > 0 && !rpInvalida({ p, rp })) return nrp;
+  return np;
+};
+
+/** Final de un bloque (Art. 49): promedio EXACTO de los períodos con nota; 0 sin ninguno. */
+export const finalBloque = (periodos = []) => {
+  const validos = periodos.map(notaFinalPeriodo).filter((v) => v > 0);
+  return validos.length ? limpiarFlotante(validos.reduce((a, b) => a + b, 0) / validos.length) : 0;
+};
+
+/** C.F. (Art. 50): promedio exacto de los bloques y un solo redondeo. */
+export const calificacionFinal = (finalesBloque = []) => {
+  const validos = finalesBloque.filter((v) => v > 0);
+  const exacta = validos.length ? limpiarFlotante(validos.reduce((a, b) => a + b, 0) / validos.length) : 0;
+  return { exacta, cf: exacta > 0 ? redondearOficial(exacta) : 0 };
+};
+
+/** Completiva (Art. 51): 50 % de la C.F. entera + 50 % del examen; un solo redondeo. */
+export const calificacionCompletiva = (cf, examen) => {
+  const parteCF = limpiarFlotante((Number(cf) || 0) * 0.5);
+  const parteExamen = limpiarFlotante((Number(examen) || 0) * 0.5);
+  return { parteCF, parteExamen, total: redondearOficial(parteCF + parteExamen) };
+};
+
+/** Extraordinaria (Art. 52): 30 % de la C.F. entera + 70 % del examen; un solo redondeo. */
+export const calificacionExtraordinaria = (cf, examen) => {
+  const parteCF = limpiarFlotante((Number(cf) || 0) * 0.3);
+  const parteExamen = limpiarFlotante((Number(examen) || 0) * 0.7);
+  return { parteCF, parteExamen, total: redondearOficial(parteCF + parteExamen) };
+};
+
+/**
+ * Cómo se MUESTRA la nota de un período en su casilla: entera, como en el
+ * formulario del MINERD. Solo vista: el cálculo usa el valor guardado exacto.
+ */
+export const mostrarPeriodo = (valor) => {
+  if (valor === "" || valor === null || valor === undefined) return "";
+  const n = Number(valor);
+  return Number.isFinite(n) ? redondearOficial(n) : valor;
+};
+
+/**
+ * Cómo se MUESTRA un valor con decimales (bloque, C.F. exacta, partes): 2
+ * decimales, ,5 sube (60,755 → 60,76). Antes `toFixed` mostraba 60,75 por el
+ * ruido binario. Solo vista: nunca se calcula desde aquí.
+ */
+export const mostrarDecimales = (valor, decimales = 2, { fijos = false } = {}) => {
+  const n = limpiarFlotante(valor);
+  if (!Number.isFinite(n)) return "";
+  if (Number.isInteger(n) && !fijos) return String(n);
+  const f = 10 ** decimales;
+  // El ,5 se decide sobre el valor ya limpio; toFixed solo da formato a un
+  // número que ya tiene `decimales` cifras (no vuelve a redondear el crudo)
+  return (Math.round(n * f + 1e-9) / f).toFixed(decimales);
+};
+
+/**
+ * Muestra una calificación guardada como texto («60.755%») con mostrarDecimales
+ * («60.76%»). Lo que no sea «número%» se devuelve tal cual. Solo vista.
+ */
+export const mostrarCalificacionTexto = (texto) => {
+  const m = String(texto ?? "").trim().match(/^(-?\d+(?:\.\d+)?)\s*%$/);
+  return m ? `${mostrarDecimales(Number(m[1]))}%` : texto;
+};
+
 export function calcularResumenEstudiante(notas) {
-  const compAvgs = notas.competencias.map((comp) => {
-    const finals = comp.periodos.map((per) => {
-      const p = Number(per.p) || 0;
-      const rp = Number(per.rp) || 0;
-      return p >= 70 ? p : rp > 0 ? rp : p;
-    });
-    const validos = finals.filter((v) => v > 0);
-    if (!validos.length) return 0;
-    return Math.round((validos.reduce((a, b) => a + b, 0) / validos.length) * 10) / 10;
-  });
+  const compAvgs = notas.competencias.map((comp) => finalBloque(comp.periodos));
+  const { exacta: cfExacto, cf } = calificacionFinal(compAvgs);
 
-  const cfValidos = compAvgs.filter((v) => v > 0);
-  const cfExacto = cfValidos.length
-    ? Math.round((cfValidos.reduce((a, b) => a + b, 0) / cfValidos.length) * 100) / 100
-    : 0;
-  const cf = Math.round(cfExacto);
+  // 2.ª entrega (2026-11-30): sin la nota de la completiva, la C.C.F. no se
+  // calcula (null → «—») y la situación es «Pendiente de completiva», no
+  // «Reprobado». Un 0 escrito sí es una nota.
+  const vacio = (v) => v === "" || v === null || v === undefined || !Number.isFinite(Number(v));
+  const completivaPendiente = vacio(notas.ceCompletiva);
+  const completiva = calificacionCompletiva(cf, notas.ceCompletiva);
+  const extraordinaria = calificacionExtraordinaria(cf, notas.ceExtraordinaria);
 
-  const ceComp  = Number(notas.ceCompletiva)     || 0;
-  const p50cf   = cf > 0     ? Math.round(cf * 0.5)     : 0;
-  const p50cec  = ceComp > 0 ? Math.round(ceComp * 0.5) : 0;
-  const ccf     = p50cf + p50cec;
-
-  const ceExtra  = Number(notas.ceExtraordinaria) || 0;
-  const p30cf    = cf > 0      ? Math.round(cf * 0.3)       : 0;
-  const p70ceex  = ceExtra > 0 ? Math.round(ceExtra * 0.7)  : 0;
-  const cexf     = p30cf + p70ceex;
-
-  const necesitaComp  = cf > 0 && cf < 70;
-  const necesitaExtra = necesitaComp && ccf > 0 && ccf < 70;
+  const necesitaComp  = cf > 0 && cf < MINIMO_APROBATORIO;
+  const pendienteComp = necesitaComp && completivaPendiente;
+  const ccf           = pendienteComp ? null : completiva.total;
+  const necesitaExtra = necesitaComp && ccf !== null && ccf < MINIMO_APROBATORIO;
+  // Mientras la completiva esté pendiente, la extraordinaria tampoco aplica
+  const cexf          = pendienteComp ? null : extraordinaria.total;
 
   let situacion = cf > 0 ? "Reprobado" : "—";
   let aprobado = false, reprobado = false;
-  if      (cf >= 70)   { situacion = "Aprobado";       aprobado = true; }
-  else if (ccf >= 70)  { situacion = "Completiva";     aprobado = true; }
-  else if (cexf >= 70) { situacion = "Extraordinaria"; aprobado = true; }
-  else if (cf > 0)     { reprobado = true; }
+  if      (cf >= MINIMO_APROBATORIO)   { situacion = "Aprobado";       aprobado = true; }
+  else if (pendienteComp)              { situacion = "Pendiente de completiva"; }
+  else if (ccf >= MINIMO_APROBATORIO)  { situacion = "Completiva";     aprobado = true; }
+  else if (cexf >= MINIMO_APROBATORIO) { situacion = "Extraordinaria"; aprobado = true; }
+  else if (cf > 0)                     { reprobado = true; }
 
-  return { compAvgs, cfExacto, cf, ccf, cexf, necesitaComp, necesitaExtra, situacion, aprobado, reprobado };
+  // Partes exactas, para mostrarlas en las columnas 50 % / 30 % / 70 % del registro
+  const partes = {
+    completivaCF: completiva.parteCF, completivaExamen: completiva.parteExamen,
+    extraordinariaCF: extraordinaria.parteCF, extraordinariaExamen: extraordinaria.parteExamen,
+  };
+  return { compAvgs, cfExacto, cf, ccf, cexf, partes, necesitaComp, necesitaExtra, situacion, aprobado, reprobado };
 }
 
 // ─── F7 — C.F. desde las notas por indicador (opción A de César) ─────────────
@@ -139,7 +261,9 @@ export function celdasDesdeIndicadores({
 
   const celdas = {};
   for (const [clave, { puntos, maximo }] of suma) {
-    if (maximo > 0) celdas[clave] = Math.round((puntos / maximo) * 100);
+    // Valor EXACTO del período (p. ej. 81,5): la casilla lo muestra entero
+    // (mostrarPeriodo) pero el bloque y la C.F. se calculan con el decimal (Art. 49-50)
+    if (maximo > 0) celdas[clave] = limpiarFlotante((puntos / maximo) * 100);
   }
   return { celdas, sinCompetencia: [...sinCompetencia], sinPeriodo };
 }
@@ -183,3 +307,21 @@ export function notasConCalculoAceptado(notas) {
     })),
   };
 }
+
+/**
+ * ¿La extraordinaria aplica a este estudiante? No si aprobó (C.F. ≥ 70 o
+ * completiva ≥ 70) ni si la completiva está pendiente (cexf null): entonces su
+ * columna va entera en «—». PURO.
+ */
+export const extraordinariaAplica = ({ cf, ccf, cexf } = {}) => {
+  if (cexf === null || cexf === undefined) return false;
+  if (Number(cf) >= MINIMO_APROBATORIO) return false;
+  if (ccf !== null && ccf !== undefined && Number(ccf) >= MINIMO_APROBATORIO) return false;
+  return true;
+};
+
+/**
+ * ¿La completiva aplica? No si aprobó directo (C.F. ≥ 70) ni sin C.F.: entonces
+ * su columna va entera en «—», como la extraordinaria. PURO.
+ */
+export const completivaAplica = ({ cf } = {}) => Number(cf) > 0 && Number(cf) < MINIMO_APROBATORIO;
