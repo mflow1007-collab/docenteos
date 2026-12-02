@@ -73,6 +73,7 @@ globalThis.__env = Object.fromEntries([...readFileSync(new URL("../src/firebase.
 console.error = () => {};
 const { evaluarYRegistrar } = await import("../src/services/modoAulaService.js");
 const { repartirEnLotes } = await import("../src/utils/lotesFirestore.js");
+const { obtenerResultadosCurso, invalidarCacheAvance } = await import("../src/services/avanceCurricularService.js");
 
 let pasos = 0, fallos = 0;
 const check = async (n, fn) => { try { await fn(); pasos += 1; console.log(`  ✓ ${n}`); } catch (e) { fallos += 1; console.log(`  ✗ ${n}: ${e.message}`); } };
@@ -226,6 +227,38 @@ await check("un estudiante repetido escribe su expediente una sola vez (gana el 
 await check("sin fallos no hay avisos", async () => {
   empezar();
   assert.deepEqual((await evaluarYRegistrar({ instrumento: instrumento(), aplicaciones: alumnos(2) })).avisos, []);
+});
+
+await check("después de guardar un resultado, la siguiente lectura de resultados del curso no sale de la caché (2026-12-02)", async () => {
+  empezar(); invalidarCacheAvance();
+  await evaluarYRegistrar({ instrumento: instrumento(), aplicaciones: alumnos(1, () => 41) });
+  // Otra pantalla lee y llena la caché (un minuto)
+  assert.equal((await obtenerResultadosCurso("c1"))[0].puntajeObtenido, 41);
+  const antes = g.lecturas;
+  assert.equal((await obtenerResultadosCurso("c1"))[0].puntajeObtenido, 41);
+  assert.equal(g.lecturas, antes, "sin evaluar, la segunda lectura sale de la caché");
+  // Se re-evalúa: la siguiente lectura va a Firestore y trae la nota nueva
+  await evaluarYRegistrar({ instrumento: instrumento(), aplicaciones: alumnos(1, () => 75) });
+  const leidas = g.lecturas;
+  assert.equal((await obtenerResultadosCurso("c1"))[0].puntajeObtenido, 75);
+  assert.equal(g.lecturas, leidas + 1, "la lectura tras guardar fue a Firestore");
+});
+await check("la caché se vacía aunque el lote falle (no se sabe qué llegó a escribirse)", async () => {
+  empezar(); invalidarCacheAvance();
+  await obtenerResultadosCurso("c1");
+  g.fallaLote = "instrumentoResultados";
+  await evaluarYRegistrar({ instrumento: instrumento(), aplicaciones: alumnos(1) });
+  g.fallaLote = "";
+  const leidas = g.lecturas;
+  await obtenerResultadosCurso("c1");
+  assert.equal(g.lecturas, leidas + 1);
+});
+await check("evaluarYRegistrar es la única ruta que escribe instrumentoResultados, y vacía la caché", async () => {
+  const fuentes = [...listarFuentes()].map((f) => [f.pathname.split("/src/")[1], readFileSync(f, "utf8")]);
+  const usanPreparar = fuentes.filter(([, t]) => /prepararResultadoInstrumento\(/.test(t) && !/export const prepararResultadoInstrumento/.test(t)).map(([n]) => n);
+  assert.deepEqual(usanPreparar, ["services/modoAulaService.js"]);
+  const ma = fuentes.find(([n]) => n === "services/modoAulaService.js")[1];
+  assert.match(ma, /if \(preparados\.length\) invalidarCacheAvance\(\);/);
 });
 
 console.log(`\n${pasos} ok, ${fallos} fallos\n`);
