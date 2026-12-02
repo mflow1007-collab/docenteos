@@ -59,4 +59,12 @@ await paso("Inicio: el promedio global excluye los cursos sin notas y dice sobre
   assert.equal(mostrarPromedio(promedioGlobal([{ promedio: null }]).valor, "%"), "—");
 });
 
+await paso("Detalle del curso: sin estudiantes con nota el promedio general es «—», nunca 0", () => {
+  const p = leer("components/DetalleCurso.jsx");
+  assert.match(p, /: \(tienePromedio\(data\.promedio\) \? data\.promedio : null\)/);
+  assert.match(p, /<strong>\{mostrarPromedio\(promedioGeneral, "%"\)\}<\/strong>/);
+  assert.doesNotMatch(p, /data\.promedio \|\| 0/);
+  assert.equal(mostrarPromedio(null, "%"), "—");
+});
+
 console.log(`\nSin datos no es 0: ${pasos} pasos, 0 fallos`);

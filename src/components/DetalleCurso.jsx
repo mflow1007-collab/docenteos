@@ -9,6 +9,7 @@ import { enriquecerCursoInicial } from "../utils/cursoUtils.js";
 import { clasesDelDia, nombreHora, proximaClase } from "../utils/horarioSemanal.js";
 import { fechaLocalISO } from "../services/hiloPedagogico.js";
 import HorarioSemanal from "./HorarioSemanal.jsx";
+import { mostrarPromedio, tienePromedio } from "../utils/promediosCurso.js";
 
 function DetalleCurso({ curso, cursos = [], onGuardarHorarios, onVolver, onEditarCurso, onActualizarCurso, onEliminarCurso, initialTab = "Resumen", onIrA = () => {} }) {
   const claveDiaHorario = `docenteos_detalle_dia_horario_${curso?.id || "curso-fallback"}`;
@@ -203,7 +204,7 @@ function DetalleCurso({ curso, cursos = [], onGuardarHorarios, onVolver, onEdita
   const promedioGeneral =
     estudiantesConNota.length > 0
       ? Math.round(estudiantesConNota.reduce((acum, e) => acum + Number(e.promedio), 0) / estudiantesConNota.length)
-      : (data.promedio || 0);
+      : (tienePromedio(data.promedio) ? data.promedio : null); // sin estudiantes con nota: «—», nunca 0
   const metaGrado = 80;
   const radio = 88;
   const circunferencia = 2 * Math.PI * radio;
@@ -443,7 +444,7 @@ function DetalleCurso({ curso, cursos = [], onGuardarHorarios, onVolver, onEdita
               <div className="donut-summary">
                 <div>
                   <span>Promedio general del curso</span>
-                  <strong>{promedioGeneral}%</strong>
+                  <strong>{mostrarPromedio(promedioGeneral, "%")}</strong>
                 </div>
                 <div>
                   <span>Meta del grado</span>
