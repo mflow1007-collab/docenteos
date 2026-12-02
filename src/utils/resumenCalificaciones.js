@@ -3,7 +3,7 @@
  * Sacado tal cual de RegistroCalificacionesPage.jsx (F6) para que el informe
  * de la familia muestre exactamente el mismo número que el Registro.
  */
-import { aplicarNotaEnCelda, consolidarNotaAspecto } from "../services/hiloPedagogico.js";
+import { aplicarNotaEnCelda, consolidarNotaAspecto, parteDelIndicador } from "../services/hiloPedagogico.js";
 import { proximaEntregaReportes } from "../data/calendarioEscolarMINERD.js";
 
 
@@ -205,8 +205,52 @@ export function calcularResumenEstudiante(notas) {
  * cuentan los indicadores con nota en el Registro (registroNotas, lo que se ve
  * en Registro › Instrumentos); los resultados dan el período.
  * PURO. Devuelve { celdas: {"ci|pi": porcentaje}, sinCompetencia, sinPeriodo }.
+ *
+ * Sale de detalleDesdeIndicadores (Etapa 1, «ver la nota por dentro»): la celda y
+ * su desglose son la MISMA pasada, así que no pueden dar números distintos.
+ * Verificación: scripts/test-celdas-referencia.mjs (salida idéntica a db2ba01).
  */
-export function celdasDesdeIndicadores({
+export function celdasDesdeIndicadores(entrada = {}) {
+  const detalle = detalleDesdeIndicadores(entrada);
+  const celdas = {};
+  for (const [clave, celda] of Object.entries(detalle.celdas)) celdas[clave] = celda.porcentaje;
+  return { celdas, sinCompetencia: detalle.sinCompetencia, sinPeriodo: detalle.sinPeriodo };
+}
+
+/** Datos de un resultado que el desglose muestra (sin copiar el documento entero). */
+const resumenResultado = (r, indicadorId) => {
+  const parte = parteDelIndicador(r, indicadorId);
+  return {
+    resultadoId: String(r?.resultadoId || r?.id || ""),
+    instrumentoId: String(r?.instrumentoId || ""),
+    estado: r?.estado || "",
+    fechaEvaluacion: r?.fechaEvaluacion || "",
+    planificacionId: r?.planificacionId || "",
+    claseId: r?.claseId || "",
+    puntajeObtenido: r?.puntajeObtenido ?? null,
+    puntajeMaximo: r?.puntajeMaximo ?? null,
+    // Puntos de las filas de ESTE indicador (detalleCriterios) o el resultado completo
+    parteIndicador: { puntos: parte?.puntajeObtenido ?? null, maximo: parte?.puntajeMaximo ?? null, porFilas: parte !== r },
+  };
+};
+
+/**
+ * El cálculo de celdasDesdeIndicadores con su detalle: de qué indicadores y
+ * resultados sale cada celda y qué NO cuenta, con su motivo (antes se saltaba en
+ * silencio). PURO. Mismo bucle y mismo orden de sumas que antes de extraerlo.
+ *
+ * @returns {{
+ *   celdas: { [ "ci|pi" ]: { competencia, periodo, puntos, maximo, porcentaje,
+ *     aspectos: [{ aspectoId, indicadorId, puntos, maximo, manual, valorManual,
+ *       evaluados, pendientes, esParcial, resultados: [...] }] } },
+ *   sinCompetencia: string[], sinPeriodo: number,
+ *   noCuenta: [{ motivo, aspectoId?, indicadorId?, resultadoId?, instrumentoId?, periodos? }]
+ * }}
+ * Motivos de noCuenta: "aspecto_inactivo", "sin_nota", "fuera_de_malla",
+ * "sin_periodo", "pendiente", "no_entrego", "excluido",
+ * "ajuste_manual_varios_periodos", "sin_calculo".
+ */
+export function detalleDesdeIndicadores({
   competencias = [], aspectos = [], instrumentos = [], resultados = [], notas = [], ids = [], nivel = "",
 } = {}) {
   const columna = new Map();
@@ -228,44 +272,107 @@ export function celdasDesdeIndicadores({
   const suma = new Map();
   const sinCompetencia = new Set();
   let sinPeriodo = 0;
+  const noCuenta = [];
+  const instrumentosDe = (aspectoId) => instrumentos.filter((ins) => (ins.aspectoRegistroIds || []).includes(aspectoId));
+  const esDe = (lista) => (r) => lista.some((ins) => String(ins.id || ins.instrumentoId) === String(r.instrumentoId));
+
+  // Solo informativo (no entra en el cálculo): aspectos fuera del bucle con algo evaluado
+  for (const aspecto of aspectos.filter((a) => !((a?.estado || "activo") === "activo" && a?.indicadorId))) {
+    const aspectoId = aspecto?.aspectoId || aspecto?.id;
+    if (delEstudiante.some((r) => r.estado === "evaluado" && esDe(instrumentosDe(aspectoId))(r))) {
+      noCuenta.push({ motivo: "aspecto_inactivo", aspectoId: String(aspectoId || ""), indicadorId: String(aspecto?.indicadorId || "") });
+    }
+  }
+
   for (const aspecto of aspectos.filter((a) => (a?.estado || "activo") === "activo" && a?.indicadorId)) {
     const aspectoId = aspecto.aspectoId || aspecto.id;
+    const indicadorId = String(aspecto.indicadorId);
+    const instrumentosAspecto = instrumentosDe(aspectoId);
+    // Informativo: lo del estudiante en este indicador que no está evaluado
+    for (const r of delEstudiante.filter((x) => x.estado !== "evaluado" && esDe(instrumentosAspecto)(x))) {
+      noCuenta.push({ motivo: r.estado === "no_entrego" ? "no_entrego" : "pendiente", aspectoId: String(aspectoId), indicadorId,
+        resultadoId: String(r.resultadoId || r.id || ""), instrumentoId: String(r.instrumentoId || "") });
+    }
     const nota = notas.find((n) => String(n?.aspectoId || "") === String(aspectoId)
       && buscados.has(String(n?.estudianteId || "")));
-    if (!nota || nota.valorObtenido === "" || nota.valorObtenido === null || nota.valorObtenido === undefined) continue;
-    const instrumentosAspecto = instrumentos.filter((ins) => (ins.aspectoRegistroIds || []).includes(aspectoId));
-    const propios = delEstudiante.filter((r) => r.estado === "evaluado"
-      && instrumentosAspecto.some((ins) => String(ins.id || ins.instrumentoId) === String(r.instrumentoId)));
+    const propios = delEstudiante.filter((r) => r.estado === "evaluado" && esDe(instrumentosAspecto)(r));
+    if (!nota || nota.valorObtenido === "" || nota.valorObtenido === null || nota.valorObtenido === undefined) {
+      if (propios.length) noCuenta.push({ motivo: "sin_nota", aspectoId: String(aspectoId), indicadorId });
+      continue;
+    }
     if (!propios.length) continue;
-    const ci = columna.get(String(aspecto.indicadorId));
-    if (ci === undefined) { sinCompetencia.add(String(aspecto.indicadorId)); continue; }
+    const ci = columna.get(indicadorId);
+    if (ci === undefined) {
+      sinCompetencia.add(indicadorId);
+      noCuenta.push({ motivo: "fuera_de_malla", aspectoId: String(aspectoId), indicadorId });
+      continue;
+    }
 
     const porPeriodo = new Map();
     for (const r of propios) {
       const pi = periodoDe(r);
-      if (pi === null) { sinPeriodo += 1; continue; }
+      if (pi === null) {
+        sinPeriodo += 1;
+        noCuenta.push({ motivo: "sin_periodo", aspectoId: String(aspectoId), indicadorId,
+          resultadoId: String(r.resultadoId || r.id || ""), instrumentoId: String(r.instrumentoId || "") });
+        continue;
+      }
       porPeriodo.set(pi, [...(porPeriodo.get(pi) || []), r]);
     }
     // Ajuste manual del indicador (regla 12): vale si todo cae en un solo período
     const manual = nota.ajusteManual && porPeriodo.size === 1;
+    if (nota.ajusteManual && porPeriodo.size > 1) {
+      noCuenta.push({ motivo: "ajuste_manual_varios_periodos", aspectoId: String(aspectoId), indicadorId,
+        valorManual: nota.valorObtenido, periodos: [...porPeriodo.keys()] });
+    }
 
     for (const [pi, lista] of porPeriodo) {
       const c = consolidarNotaAspecto({ aspecto, instrumentos, resultados: lista });
       const puntos = manual ? Number(nota.valorObtenido) : c.valorCalculadoPuntos;
-      if (puntos === null || !Number.isFinite(puntos)) continue;
+      if (puntos === null || !Number.isFinite(puntos)) {
+        noCuenta.push({ motivo: "sin_calculo", aspectoId: String(aspectoId), indicadorId, periodos: [pi] });
+        continue;
+      }
       const clave = `${ci}|${pi}`;
-      const previo = suma.get(clave) || { puntos: 0, maximo: 0 };
-      suma.set(clave, { puntos: previo.puntos + puntos, maximo: previo.maximo + c.puntajeMaximo });
+      const previo = suma.get(clave) || { puntos: 0, maximo: 0, aspectos: [] };
+      // Informativo: resultados de una actividad excluida no entran en consolidarNotaAspecto
+      const excluidos = new Set(instrumentosAspecto.filter((ins) => ins.excluidoDeNota).map((ins) => String(ins.id || ins.instrumentoId)));
+      for (const r of lista.filter((x) => excluidos.has(String(x.instrumentoId)))) {
+        noCuenta.push({ motivo: "excluido", aspectoId: String(aspectoId), indicadorId,
+          resultadoId: String(r.resultadoId || r.id || ""), instrumentoId: String(r.instrumentoId || "") });
+      }
+      suma.set(clave, {
+        puntos: previo.puntos + puntos,
+        maximo: previo.maximo + c.puntajeMaximo,
+        aspectos: [...previo.aspectos, {
+          aspectoId: String(aspectoId),
+          indicadorId,
+          puntos,
+          maximo: c.puntajeMaximo,
+          manual: Boolean(manual),
+          valorManual: manual ? Number(nota.valorObtenido) : null,
+          evaluados: c.evaluados || [],
+          pendientes: c.pendientes || [],
+          esParcial: Boolean(c.esParcial),
+          resultados: lista.map((r) => resumenResultado(r, indicadorId)),
+        }],
+      });
     }
   }
 
   const celdas = {};
-  for (const [clave, { puntos, maximo }] of suma) {
+  for (const [clave, { puntos, maximo, aspectos: deLaCelda }] of suma) {
     // Valor EXACTO del período (p. ej. 81,5): la casilla lo muestra entero
     // (mostrarPeriodo) pero el bloque y la C.F. se calculan con el decimal (Art. 49-50)
-    if (maximo > 0) celdas[clave] = limpiarFlotante((puntos / maximo) * 100);
+    if (!(maximo > 0)) continue;
+    const [ci, pi] = clave.split("|").map(Number);
+    celdas[clave] = {
+      competencia: ci, periodo: pi, puntos, maximo,
+      porcentaje: limpiarFlotante((puntos / maximo) * 100),
+      aspectos: deLaCelda,
+    };
   }
-  return { celdas, sinCompetencia: [...sinCompetencia], sinPeriodo };
+  return { celdas, sinCompetencia: [...sinCompetencia], sinPeriodo, noCuenta };
 }
 
 /**

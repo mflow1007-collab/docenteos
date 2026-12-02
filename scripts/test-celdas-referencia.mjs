@@ -249,4 +249,59 @@ for (const nombre of nombres) {
   else { fallos += 1; console.log(`  ✗ ${nombre}\n      referencia: ${b}\n      ahora:      ${a}`); }
 }
 console.log(`\nIgualdad con la referencia: ${pasos} pasos, ${fallos} fallos`);
+
+// ─── El detalle explica la celda (detalleDesdeIndicadores) ────────────────────
+const { detalleDesdeIndicadores } = await import("../src/utils/resumenCalificaciones.js");
+const { limpiarFlotante } = await import("../src/utils/resumenCalificaciones.js");
+const check = (n, fn) => { try { fn(); pasos += 1; console.log(`  ✓ ${n}`); } catch (e) { fallos += 1; console.log(`  ✗ ${n}: ${e.message}`); } };
+const entradaDe = (nombre) => CASOS.find((c) => c.nombre === nombre).entrada;
+const motivos = (nombre) => detalleDesdeIndicadores(entradaDe(nombre)).noCuenta.map((n) => n.motivo).sort();
+const igualJ = (a, b, m) => { if (JSON.stringify(a) !== JSON.stringify(b)) throw new Error(`${m}: esperado ${JSON.stringify(b)}, obtenido ${JSON.stringify(a)}`); };
+
+console.log("\nEl detalle reproduce la celda y dice lo que no cuenta\n");
+check("en todos los casos: cada celda = suma de sus indicadores (puntos y máximo) y el mismo %", () => {
+  for (const { nombre, entrada } of CASOS) {
+    const d = detalleDesdeIndicadores(entrada);
+    const c = celdasDesdeIndicadores(entrada);
+    igualJ(Object.keys(d.celdas), Object.keys(c.celdas), `${nombre}: celdas`);
+    for (const [clave, celda] of Object.entries(d.celdas)) {
+      const puntos = celda.aspectos.reduce((s, a) => s + a.puntos, 0);
+      const maximo = celda.aspectos.reduce((s, a) => s + a.maximo, 0);
+      igualJ([puntos, maximo], [celda.puntos, celda.maximo], `${nombre} ${clave}: suma de indicadores`);
+      igualJ(limpiarFlotante((puntos / maximo) * 100), c.celdas[clave], `${nombre} ${clave}: %`);
+      igualJ(celda.porcentaje, c.celdas[clave], `${nombre} ${clave}: porcentaje`);
+    }
+  }
+});
+check("2do B, Bruno: P2 = 163/200 = 81,5, con sus seis indicadores y un resultado cada uno", () => {
+  const celda = detalleDesdeIndicadores(entradaDe("2do B calculado — bruno")).celdas["0|1"];
+  igualJ([limpiarFlotante(celda.puntos), celda.maximo, celda.porcentaje], [163, 200, 81.5], "Bruno P2");
+  igualJ(celda.aspectos.map((a) => a.indicadorId), ["I1", "I2", "I3", "I1", "I2", "I3"], "indicadores");
+  igualJ(celda.aspectos.every((a) => a.resultados.length === 1 && !a.manual), true, "un resultado, sin ajuste");
+});
+check("ajuste manual en un período: el indicador dice manual y su valor a mano", () => {
+  const a = detalleDesdeIndicadores(entradaDe("ajuste manual en un solo período")).celdas["0|1"].aspectos.find((x) => x.aspectoId === "A1");
+  igualJ([a.manual, a.valorManual, a.puntos], [true, 45, 45], "A1");
+});
+check("fuera de la malla → «fuera_de_malla»", () => igualJ(motivos("indicador fuera de la malla (IL-LOCAL)"), ["fuera_de_malla"], "motivos"));
+check("sin período → «sin_periodo» por cada resultado (2)", () => igualJ(motivos("resultado sin período (sin fecha y fuera del calendario)"), ["sin_periodo", "sin_periodo"], "motivos"));
+check("ajuste manual que abarca dos períodos → «ajuste_manual_varios_periodos», con sus períodos", () => {
+  const n = detalleDesdeIndicadores(entradaDe("ajuste manual que abarca dos períodos (se ignora)")).noCuenta;
+  igualJ(n.map((x) => [x.motivo, x.valorManual, x.periodos]), [["ajuste_manual_varios_periodos", 50, [0, 1]]], "aviso");
+});
+check("pendiente y «no entregó» → «pendiente» y «no_entrego»", () => igualJ(motivos("pendiente y «no entregó» no cuentan"), ["no_entrego", "pendiente"], "motivos"));
+check("aspecto inactivo y sin nota → «aspecto_inactivo» y «sin_nota»", () => igualJ(motivos("aspecto inactivo y aspecto sin nota"), ["aspecto_inactivo", "sin_nota"], "motivos"));
+check("actividad excluida → «excluido»", () => igualJ(motivos("actividad excluida de la nota"), ["excluido"], "motivos"));
+check("filas de rúbrica: la parte de I1 es 25/32 y la de la lista sin filas es el resultado completo", () => {
+  const d = detalleDesdeIndicadores(entradaDe("una rúbrica para dos indicadores con filas por indicador (detalleCriterios)"));
+  const i1 = d.celdas["0|1"].aspectos.find((a) => a.indicadorId === "I1").resultados[0].parteIndicador;
+  const i3 = d.celdas["1|1"].aspectos[0].resultados[0].parteIndicador;
+  igualJ([i1.puntos, i1.maximo, i1.porFilas], [25, 32, true], "I1");
+  igualJ([i3.puntos, i3.maximo, i3.porFilas], [19, 25, false], "I3");
+});
+check("2do B y los casos sin incidencias no tienen nada en «No cuenta»", () => {
+  for (const nombre of ["2do B calculado — ana", "2do B ajuste manual — felix", "dos competencias y dos períodos", "curso vacío"]) igualJ(motivos(nombre), [], nombre);
+});
+
+console.log(`\nTotal: ${pasos} pasos, ${fallos} fallos`);
 if (fallos) process.exit(1);
