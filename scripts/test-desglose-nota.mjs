@@ -178,6 +178,23 @@ check("peso de cada instrumento (70/30) y fecha del resultado", () => {
   const i04 = desglose(calc, { ...ctx, columna: col, periodo: 1 }).competencias[0].indicadores.find((i) => i.codigo === "ING-2-I04");
   igual(i04.resultados.map((x) => [x.instrumento, x.peso, x.fecha]), [["Lista «How to get there»", "peso 70 %", "evaluado el 30 nov 2026"], ["Diálogo en parejas", "peso 30 %", "evaluado el 30 nov 2026"]], "I04");
 });
+check("ponderaciones que no suman 100 (40/40): una línea lo dice, con el peso normalizado (50/50); 70/30 y un solo instrumento no", () => {
+  const datos = {
+    ...datosBloque,
+    instrumentos: [...ins.filter((i) => i.id !== "f").map((i) => (i.id === "c" ? { ...i, ponderacion: 40 } : i)), { id: "g", nombre: "Póster", aspectoRegistroIds: ["p_I07"], valorMaximo: 10, ponderacion: 40 }],
+    resultados: [...datosBloque.resultados.filter((x) => x.instrumentoId !== "f"), r("g", 8, 10, P2)],
+  };
+  const calc = comoElRegistro(datos);
+  const col = calc.registro.columnas.findIndex((c) => c.id === "CE-LEI2 / CE-LEI3");
+  const d = desglose(calc, { ...ctx, instrumentos: datos.instrumentos, columna: col, periodo: 1 });
+  cuadra(d, calc, col, 1, "40/40");
+  const i07 = d.competencias[1].indicadores.find((i) => i.codigo === "ING-2-I07");
+  igual([i07.ponderacion, i07.resultados.map((x) => x.peso)], ["Las ponderaciones suman 80; se reparten en proporción", ["peso 50 %", "peso 50 %"]], "I07");
+  const i04 = d.competencias[0].indicadores.find((i) => i.codigo === "ING-2-I04");
+  igual(i04.ponderacion, "", "70/30 suma 100: sin aviso");
+  const bruno = desglose(comoElRegistro(datos2doB("bruno")), { columna: 0, periodo: 1, competencias: compUna, aspectos: aspectos2doB, instrumentos: instrumentos2doB });
+  igual(bruno.competencias[0].indicadores.map((i) => i.ponderacion), ["", "", "", "", "", ""], "un solo instrumento: sin aviso");
+});
 check("«No cuenta» en su celda: ajuste manual en dos períodos (P1 y P2) y pendiente; el indicador local aparte", () => {
   const calc = comoElRegistro(datosBloque);
   const col = calc.registro.columnas.findIndex((c) => c.id === "CE-LEI2 / CE-LEI3");

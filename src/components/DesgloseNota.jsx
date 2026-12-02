@@ -65,6 +65,7 @@ function Competencia({ c }) {
             <span style={{ whiteSpace: "nowrap", fontWeight: 800 }}>{ind.puntos} / {ind.maximo}{ind.porcentaje ? <span style={gris}> ({ind.porcentaje} %)</span> : null}</span>
           </div>
           {ind.nota && <div style={{ ...gris, color: "#1d4ed8" }}>{ind.nota}</div>}
+          {ind.ponderacion && <div style={{ ...gris, color: "#92400e" }}>{ind.ponderacion}</div>}
           {ind.resultados.map((r) => (
             <div key={r.resultadoId || r.instrumento} style={{ ...gris, marginTop: 3, paddingLeft: 8 }}>
               <div>

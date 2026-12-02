@@ -91,6 +91,10 @@ const lineaIndicador = (aspecto, { aspectos, instrumentos, planes }) => {
     maximo: mostrarDecimales(aspecto.maximo),
     porcentaje: aspecto.maximo > 0 ? mostrarDecimales((aspecto.puntos / aspecto.maximo) * 100) : "",
     manual: aspecto.manual,
+    // Con dos o más instrumentos cuyas ponderaciones no suman 100 (regla 10): se dice
+    ponderacion: aspecto.instrumentosConPeso >= 2 && aspecto.ponderacionTotal !== null && aspecto.ponderacionTotal !== 100
+      ? `Las ponderaciones suman ${mostrarDecimales(aspecto.ponderacionTotal)}; se reparten en proporción`
+      : "",
     nota: aspecto.manual ? `nota a mano del indicador: ${mostrarDecimales(aspecto.valorManual)} de ${mostrarDecimales(aspecto.maximo)} (manda sobre los resultados)` : "",
     resultados: (aspecto.resultados || []).map((r) => {
       const ins = insPorId.get(r.instrumentoId) || {};

@@ -361,6 +361,8 @@ export function detalleDesdeIndicadores({
           resultados: lista.map((r) => resumenResultado(r, indicadorId)),
           // Lo que aporta cada instrumento (consolidarNotaEstudiante): puntos, máximo y peso
           aportes: c.aportes || [],
+          ponderacionTotal: c.ponderacionTotal ?? null,
+          instrumentosConPeso: c.instrumentosConPeso ?? 0,
         }],
       });
     }

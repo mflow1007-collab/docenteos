@@ -1066,7 +1066,7 @@ export const evidenciasVigentes = (evidencias = [], resultados = null) => {
  */
 export const consolidarNotaEstudiante = ({ instrumentos = [], resultados = [] }) => {
   // F4 (B1): una actividad excluida por el docente no cuenta ni queda pendiente
-  const { instrumentosNormalizados, advertencia } = validarPonderacion(instrumentos.filter((ins) => !ins.excluidoDeNota));
+  const { instrumentosNormalizados, advertencia, total: ponderacionTotal } = validarPonderacion(instrumentos.filter((ins) => !ins.excluidoDeNota));
   const porInstrumento = new Map(
     resultados.map((r) => [String(r.instrumentoId), r])
   );
@@ -1121,6 +1121,10 @@ export const consolidarNotaEstudiante = ({ instrumentos = [], resultados = [] })
     advertenciaPonderacion: advertencia,
     origenResultados: evaluados,
     aportes,
+    // Suma de las ponderaciones de los instrumentos (sin normalizar) y cuántos son:
+    // el desglose avisa si no suma 100 (se reparten en proporción)
+    ponderacionTotal,
+    instrumentosConPeso: instrumentosNormalizados.length,
   };
 };
 
