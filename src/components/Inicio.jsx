@@ -2,6 +2,7 @@ import { useState, useEffect } from "react";
 import { obtenerPlanificacionesDetalladas } from "../firebase.js";
 import { useAuth } from "../context/AuthContext.jsx";
 import { hora12, nombreHora, proximaClase } from "../utils/horarioSemanal.js";
+import { mostrarPromedio, promedioGlobal as calcularPromedioGlobal, textoSobreCursos, tienePromedio } from "../utils/promediosCurso.js";
 
 const LIMITE_HISTORIAL_RECIENTE_DOCENTE = 3;
 
@@ -115,7 +116,8 @@ function Inicio({
     const evaluaciones = curso?.resumenRapido?.evaluaciones || 0;
     const instrumentos = curso?.instrumentosRecientes?.length || 0;
     const estudiantes = curso?.estudiantes || 0;
-    return evaluaciones * 8 + instrumentos * 6 + estudiantes + (curso?.promedio || 0);
+    // Solo ordena «Mis cursos»: sin notas no suma nada (no es una nota de 0)
+    return evaluaciones * 8 + instrumentos * 6 + estudiantes + (tienePromedio(curso?.promedio) ? curso.promedio : 0);
   };
 
   const cursosPorUsoReciente = [...cursos].sort((a, b) => {
@@ -138,9 +140,8 @@ function Inicio({
   const misCursos = cursosPorUsoReciente.slice(0, 4);
   const totalPendientes = cursos.reduce((acum, curso) => acum + (curso.pendientes || 0), 0);
   const estudiantesEnRiesgo = cursos.reduce((acum, curso) => acum + (curso.enRiesgo?.length || 0), 0);
-  const promedioGlobal = cursos.length > 0
-    ? Math.round(cursos.reduce((acum, curso) => acum + (curso.promedio || 0), 0) / cursos.length)
-    : 0;
+  // Solo los cursos con notas; un curso sin notas no cuenta como 0
+  const promedioGlobal = calcularPromedioGlobal(cursos);
   const totalEstudiantes = cursos.reduce((acum, curso) => acum + (curso.estudiantes || 0), 0);
   const secuenciasActivas = cursos.filter((curso) => (curso.temaActual || "").trim().length > 0).length;
   const instrumentosCreados = cursos.reduce((acum, curso) => acum + (curso.instrumentosRecientes?.length || 0), 0);
@@ -418,8 +419,10 @@ function Inicio({
               const pendientes = curso.pendientes || 0;
               const riesgo = curso.enRiesgo?.length || 0;
               const ultimoAcceso = ultimoAccesoTexto(curso);
-              const avance = Math.max(0, Math.min(100, Math.round(curso.promedio || 0)));
-              const claseAvance = avance >= 75 ? "avance-alto" : avance >= 50 ? "avance-medio" : "avance-bajo";
+              // Sin notas: «—» y sin barra (antes un donut en 0 %)
+              const conNotas = tienePromedio(curso.promedio);
+              const avance = conNotas ? Math.max(0, Math.min(100, Math.round(curso.promedio))) : 0;
+              const claseAvance = !conNotas ? "avance-sin-datos" : avance >= 75 ? "avance-alto" : avance >= 50 ? "avance-medio" : "avance-bajo";
               const claseAcceso = ultimoAcceso === "Hoy" ? "hoy" : ultimoAcceso === "Ayer" ? "ayer" : "fecha";
 
               return (
@@ -442,8 +445,8 @@ function Inicio({
 
                   <div className="inicio-curso-insights-pro">
                     <div className={`inicio-curso-donut-wrap-pro ${claseAvance}`}>
-                      <div className="inicio-curso-donut-pro" style={{ "--progress": `${avance}%` }}>
-                        <span>{avance}%</span>
+                      <div className="inicio-curso-donut-pro" style={{ "--progress": conNotas ? `${avance}%` : "0%" }}>
+                        <span>{conNotas ? `${avance}%` : "—"}</span>
                       </div>
                       <small>Avance del grado</small>
                     </div>
@@ -546,8 +549,8 @@ function Inicio({
           </article>
           <article className="indicador-card">
             <small>📈 Promedio global</small>
-            <strong>{promedioGlobal}%</strong>
-            <span>Rendimiento general</span>
+            <strong>{mostrarPromedio(promedioGlobal.valor, "%")}</strong>
+            <span>{promedioGlobal.total ? textoSobreCursos(promedioGlobal) : "Rendimiento general"}</span>
           </article>
           <article className="indicador-card">
             <small>⚠️ Estudiantes en riesgo</small>

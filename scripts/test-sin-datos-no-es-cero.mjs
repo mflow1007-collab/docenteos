@@ -48,4 +48,15 @@ await paso("Reportes: el promedio global excluye los cursos sin notas y dice sob
   assert.doesNotMatch(p, /\{c\.promedio \?\? 0\} ·/);
 });
 
+await paso("Inicio: el promedio global excluye los cursos sin notas y dice sobre cuántos; un curso sin notas sale «—» sin avance", () => {
+  const p = leer("components/Inicio.jsx");
+  assert.match(p, /const promedioGlobal = calcularPromedioGlobal\(cursos\);/);
+  assert.match(p, /mostrarPromedio\(promedioGlobal\.valor, "%"\)/);
+  assert.match(p, /textoSobreCursos\(promedioGlobal\)/);
+  assert.match(p, /<span>\{conNotas \? `\$\{avance\}%` : "—"\}<\/span>/);
+  assert.match(p, /"--progress": conNotas \? `\$\{avance\}%` : "0%"/);
+  assert.doesNotMatch(p, /curso\.promedio \|\| 0/, "un curso sin notas no puede valer 0");
+  assert.equal(mostrarPromedio(promedioGlobal([{ promedio: null }]).valor, "%"), "—");
+});
+
 console.log(`\nSin datos no es 0: ${pasos} pasos, 0 fallos`);
