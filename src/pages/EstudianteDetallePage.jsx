@@ -3,20 +3,25 @@ import { AIService } from "../services/ai/AIService.js";
 import { conFundamento } from "../services/fundamentoDoctrinalService.js";
 import { EventTracker } from "../services/ai/learning/EventTracker.js";
 import { LEARNING_EVENTS, AGENT_IDS } from "../services/ai/knowledge/KnowledgeTypes.js";
-import { guardarEstadoDetalleEstudiante, obtenerEstadoDetalleEstudiante, obtenerInstrumentosFirestore, obtenerRegistroAspectos, obtenerRegistroNotas, obtenerRegistroCalificaciones } from "../firebase.js";
+import { guardarEstadoDetalleEstudiante, obtenerEstadoDetalleEstudiante, obtenerInstrumentosFirestore, obtenerPlanificacionesDetalladas, obtenerRegistroAspectos, obtenerRegistroNotas, obtenerRegistroCalificaciones } from "../firebase.js";
 import { obtenerCompetenciasMallaCurso } from "../services/mallaCursoService.js";
 import { obtenerEvidenciasPorEstudiante } from "../services/evidenciasService.js";
 import { obtenerAvanceEstudiante, obtenerResultadosEstudiante } from "../services/avanceCurricularService.js";
 import { obtenerActividadesPorCurso } from "../services/actividadesService.js";
 import { obtenerAsistenciaCurso } from "../services/asistenciaService.js";
 import { construirLineaDeTiempo, senalesNecesitaApoyo } from "../services/seguimientoEstudiante.js";
-import { construirInformeFamilia, textoInformeFamilia, textoWhatsApp, htmlDocumento } from "../services/informesSeguimiento.js";
+import { construirInformeFamilia, estadoCfInforme, textoInformeFamilia, textoWhatsApp, htmlDocumento } from "../services/informesSeguimiento.js";
 import { evidenciasVigentes, fechaLocalISO } from "../services/hiloPedagogico.js";
 import { actividadesDeEstudiante, ETIQUETAS_ENTREGA } from "../services/actividadesPlan.js";
 import { RegistroAnecdoticoPanel } from "../components/RegistroAnecdotico.jsx";
 import { esRegistroAnecdotico } from "../utils/registroAnecdotico.js";
 import { avisoCedula, depurarDatosLegado, formatearCedula } from "../utils/idEstudiante.js";
-import { mostrarCalificacionTexto } from "../utils/resumenCalificaciones.js";
+import { celdasDeDetalle, detalleDesdeIndicadores, mostrarCalificacionTexto } from "../utils/resumenCalificaciones.js";
+import { columnasDelRegistro } from "../utils/bloquesCompetencia.js";
+import { notasCalculadas } from "../utils/registroVista.js";
+import { desgloseCelda, referenciasDePlanes } from "../utils/desgloseNota.js";
+import DesgloseNota from "../components/DesgloseNota.jsx";
+import { proximaEntregaReportes } from "../data/calendarioEscolarMINERD.js";
 
 const EVALUACIONES_BASE_DETALLE = [];
 
@@ -332,7 +337,8 @@ function EstudianteDetallePage({ estudiante, onVolver = () => {}, initialTab = "
   const [registroInforme, setRegistroInforme] = useState(null); // null = sin cargar
   const [anotacionesElegidas, setAnotacionesElegidas] = useState([]); // ids
   useEffect(() => {
-    if (tabActiva !== TAB_INFORME || registroInforme !== null) return;
+    // También para «Evidencias del período» (Etapa 1): mismas lecturas que el informe
+    if ((tabActiva !== TAB_INFORME && tabActiva !== "Evidencias") || registroInforme !== null) return;
     const cursoId = estudiante?.cursoId;
     if (!cursoId) { setRegistroInforme({ datos: {}, errores: { registro: "sin curso", calificaciones: "sin curso" } }); return; }
     Promise.allSettled([
@@ -366,6 +372,49 @@ function EstudianteDetallePage({ estudiante, onVolver = () => {}, initialTab = "
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps -- el resto del estudiante cambia junto con cursoId
   }, [tabActiva, registroInforme, estudiante?.cursoId]);
+
+  // Etapa 1 — «Evidencias del período»: de dónde sale cada casilla del Registro de
+  // este estudiante, con el mismo cálculo y el mismo estado que el informe y que
+  // Mi Registro. Solo lectura.
+  const [periodoDesglose, setPeriodoDesglose] = useState(() => {
+    const n = Number(String(proximaEntregaReportes(estudiante?.nivel || "Secundaria", fechaLocalISO())?.periodo || "").replace(/\D/g, ""));
+    return n >= 1 && n <= 4 ? n - 1 : 0;
+  });
+  const [planesFicha, setPlanesFicha] = useState(null); // null = sin leer
+  useEffect(() => {
+    if (tabActiva !== "Evidencias" || planesFicha !== null) return;
+    let vivo = true;
+    obtenerPlanificacionesDetalladas()
+      .then((r) => { if (vivo) setPlanesFicha(referenciasDePlanes(r?.data || [])); })
+      .catch(() => { if (vivo) setPlanesFicha({}); });
+    return () => { vivo = false; };
+  }, [tabActiva, planesFicha]);
+  const desgloseFicha = useMemo(() => {
+    if (tabActiva !== "Evidencias") return null;
+    if (!seguimiento || !registroInforme) return [desgloseCelda({ lectura: { estado: "cargando" } })];
+    const errores = { ...seguimiento.errores, ...registroInforme.errores };
+    const d = registroInforme.datos || {};
+    const competencias = d.competencias || [];
+    const lectura = errores.calificaciones ? { estado: "error", motivo: String(errores.calificaciones) } : { estado: "ok" };
+    // Mismo estado que el informe (estadoCfInforme) y que cfDelRegistro
+    const estadoCalculo = estadoCfInforme({ errores, competencias });
+    const registro = columnasDelRegistro(competencias, { nivel: d.nivel, area: estudiante?.area || "" });
+    const ids = [estudiante?.id, ...idsLegadoClave.split("|")].filter(Boolean);
+    const detalle = estadoCalculo.estado === "listo" && !estadoCalculo.sinMalla
+      ? detalleDesdeIndicadores({ competencias, aspectos: d.aspectos || [], instrumentos: d.instrumentos || [], resultados: seguimiento.datos?.resultados || [], notas: d.notas || [], ids, nivel: d.nivel })
+      : null;
+    const guardadas = d.registroCalificaciones?.notasEstudiantes?.[String(estudiante?.id || "")] || null;
+    const notasPorCompetencia = notasCalculadas(guardadas, {
+      registro, celdas: celdasDeDetalle(detalle).celdas, estadoCalculo: estadoCalculo.estado, sinMalla: Boolean(estadoCalculo.sinMalla),
+    });
+    const columnas = registro.columnas.length || notasPorCompetencia?.competencias?.length || 0;
+    if (!columnas) return [desgloseCelda({ lectura, estadoCalculo, registro, periodo: periodoDesglose })];
+    return Array.from({ length: columnas }, (_, columna) => desgloseCelda({
+      lectura, estadoCalculo, detalle, notasPorCompetencia, registro, columna, periodo: periodoDesglose,
+      competencias, aspectos: d.aspectos || [], instrumentos: d.instrumentos || [], planes: planesFicha || {},
+    }));
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- el resto del estudiante cambia junto con su id
+  }, [tabActiva, seguimiento, registroInforme, periodoDesglose, planesFicha, estudiante?.id, idsLegadoClave]);
 
   const anotacionesAnecdoticas = useMemo(
     () => (seguimiento?.datos?.evidencias || []).filter(esRegistroAnecdotico),
@@ -618,6 +667,24 @@ function EstudianteDetallePage({ estudiante, onVolver = () => {}, initialTab = "
       );
       return (
         <div className="detalle-tab-lista">
+          {/* Etapa 1 — «Evidencias del período»: de dónde sale cada casilla del Registro */}
+          <section aria-label="Evidencias del período" style={{ marginBottom: 18 }}>
+            <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center", marginBottom: 8 }}>
+              <strong>Evidencias del período: de dónde sale cada nota del Registro</strong>
+              {[0, 1, 2, 3].map((pi) => (
+                <button key={pi} type="button" onClick={() => setPeriodoDesglose(pi)} aria-pressed={periodoDesglose === pi}
+                  style={{ padding: "2px 10px", borderRadius: 999, border: "1px solid #c7d2fe", fontWeight: 800, cursor: "pointer",
+                    background: periodoDesglose === pi ? "#4338ca" : "#eef2ff", color: periodoDesglose === pi ? "#fff" : "#4338ca" }}>
+                  P{pi + 1}
+                </button>
+              ))}
+              {planesFicha === null && <small style={{ color: "#94a3b8" }}>Leyendo los planes…</small>}
+            </div>
+            {(desgloseFicha || [])
+              // Leyendo o con error: un solo aviso, no uno por columna
+              .filter((d, i) => i === 0 || !["cargando", "error"].includes(d.estado))
+              .map((d, i) => <div key={i} style={{ marginBottom: 10 }}><DesgloseNota desglose={d} /></div>)}
+          </section>
           <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 10, alignItems: "center" }}>
             <strong>Banco de evidencias: {filtradas.length}/{banco.length}</strong>
             {bancoEvidencias === null && <small style={{ color: "#94a3b8" }}>Cargando banco…</small>}

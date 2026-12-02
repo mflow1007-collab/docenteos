@@ -211,10 +211,14 @@ export function calcularResumenEstudiante(notas) {
  * Verificación: scripts/test-celdas-referencia.mjs (salida idéntica a db2ba01).
  */
 export function celdasDesdeIndicadores(entrada = {}) {
-  const detalle = detalleDesdeIndicadores(entrada);
+  return celdasDeDetalle(detalleDesdeIndicadores(entrada));
+}
+
+/** Las celdas (como celdasDesdeIndicadores) de un detalle ya calculado. PURO. */
+export function celdasDeDetalle(detalle) {
   const celdas = {};
-  for (const [clave, celda] of Object.entries(detalle.celdas)) celdas[clave] = celda.porcentaje;
-  return { celdas, sinCompetencia: detalle.sinCompetencia, sinPeriodo: detalle.sinPeriodo };
+  for (const [clave, celda] of Object.entries(detalle?.celdas || {})) celdas[clave] = celda.porcentaje;
+  return { celdas, sinCompetencia: detalle?.sinCompetencia || [], sinPeriodo: detalle?.sinPeriodo || 0 };
 }
 
 /** Datos de un resultado que el desglose muestra (sin copiar el documento entero). */
@@ -355,6 +359,8 @@ export function detalleDesdeIndicadores({
           pendientes: c.pendientes || [],
           esParcial: Boolean(c.esParcial),
           resultados: lista.map((r) => resumenResultado(r, indicadorId)),
+          // Lo que aporta cada instrumento (consolidarNotaEstudiante): puntos, máximo y peso
+          aportes: c.aportes || [],
         }],
       });
     }

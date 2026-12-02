@@ -29,7 +29,9 @@ import { esRegistroAnecdotico } from "../utils/registroAnecdotico.js";
 import { escHtml } from "../utils/html.js";
 import { revisarListaEstudiantes } from "../utils/listaEstudiantes.js";
 import AvisoListaEstudiantes from "../components/AvisoListaEstudiantes.jsx";
-import { MINIMO_APROBATORIO, calcularResumenEstudiante, celdasDesdeIndicadores, completivaAplica, extraordinariaAplica, mostrarDecimales, mostrarPeriodo, normalizarNotasCompetencias, notaFinalPeriodo, rpInvalida } from "../utils/resumenCalificaciones.js";
+import DesgloseNota from "../components/DesgloseNota.jsx";
+import { desgloseCelda, referenciasDePlanes } from "../utils/desgloseNota.js";
+import { MINIMO_APROBATORIO, calcularResumenEstudiante, celdasDeDetalle, detalleDesdeIndicadores, completivaAplica, extraordinariaAplica, mostrarDecimales, mostrarPeriodo, normalizarNotasCompetencias, notaFinalPeriodo, rpInvalida } from "../utils/resumenCalificaciones.js";
 import { columnasDelRegistro } from "../utils/bloquesCompetencia.js";
 import { aceptarCalculo, editarCelda, estadoCalculoCF, notasCalculadas, textoIndicador, vistaEnColumnas } from "../utils/registroVista.js";
 import { aceptarCalculoConLectura, estadoBotonGuardar, estadoLecturaNotasHilo, estadoLecturaRegistro, escrituraNotasIndicadorPermitida, escrituraRegistroPermitida, notasPendientesParaGuardar, subirNotasIndicador } from "../utils/registroGuardado.js";
@@ -340,12 +342,20 @@ function RegistroPage({
   const [notasEstudiantes, setNotasEstudiantes] = useState({});
   // Planes atados a este curso que son de otro grado (se revisa al abrir, no solo al atar)
   const [avisosGrado, setAvisosGrado] = useState({ lista: [], error: "" });
+  // Etapa 1: referencias de los planes («Plan: … · Clase N») para el desglose de la
+  // celda, de la MISMA lectura de planes (solo lectura, no se guarda en ningún sitio)
+  const [planesDesglose, setPlanesDesglose] = useState({});
   useEffect(() => {
     let vivo = true;
     setAvisosGrado({ lista: [], error: "" });
+    setPlanesDesglose({});
     if (!curso?.id) return undefined;
     obtenerPlanificacionesDetalladas()
-      .then((r) => { if (vivo) setAvisosGrado({ lista: avisosGradoDelCurso(r?.data || [], curso), error: r?.success === false ? "error de lectura" : "" }); })
+      .then((r) => {
+        if (!vivo) return;
+        setAvisosGrado({ lista: avisosGradoDelCurso(r?.data || [], curso), error: r?.success === false ? "error de lectura" : "" });
+        setPlanesDesglose(referenciasDePlanes(r?.data || []));
+      })
       .catch((e) => { if (vivo) setAvisosGrado({ lista: [], error: e?.message || "error de lectura" }); });
     return () => { vivo = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- el curso cambia junto con su id
@@ -372,6 +382,9 @@ function RegistroPage({
   const [errorHilo, setErrorHilo] = useState({ cursoId: "", motivo: "" });
   const [resultadosCurso, setResultadosCurso] = useState({ cursoId: "", lista: [], error: "" });
   const [avisoCF, setAvisoCF] = useState(null);
+  // Etapa 1 — desglose de una casilla. Solo pantalla: no entra en crearPayloadRegistro
+  // ni en ningún guardado (abrirlo no dispara el autoguardado)
+  const [celdaDesglose, setCeldaDesglose] = useState(null); // { estId, nombre, columna, periodo }
   // Abrir no escribe nada: autoguardado y borrador solo tras un cambio del docente
   const [cambioDocente, setCambioDocente] = useState(false);
   const marcarCambio = () => setCambioDocente(true);
@@ -486,17 +499,22 @@ function RegistroPage({
     const notasLista = Object.values(registroNotas);
     const sinCompetencia = new Set();
     let sinPeriodo = 0;
+    // Etapa 1: el detalle de cada estudiante es el MISMO cálculo que da sus celdas
+    // (celdasDeDetalle): el desglose de una casilla no puede dar otro número
+    const detalles = {};
     const celdas = Object.fromEntries(estudiantes.map((est, i) => {
       const { resultados } = depurarDatosLegado({ resultados: resultadosCurso.lista }, idsAmbiguosEstudiante(est, i));
-      const r = celdasDesdeIndicadores({
+      const detalle = detalleDesdeIndicadores({
         competencias, aspectos: registroAspectos, instrumentos: instrumentosCurso, resultados,
         notas: notasLista, ids: [est.id, ...idsLegadoEstudiante(est, i, { cursoId })], nivel: curso?.nivel || "Secundaria",
       });
+      detalles[est.id] = detalle;
+      const r = celdasDeDetalle(detalle);
       r.sinCompetencia.forEach((c) => sinCompetencia.add(c));
       sinPeriodo += r.sinPeriodo;
       return [est.id, r.celdas];
     }));
-    return { celdas, sinCompetencia: [...sinCompetencia], sinPeriodo };
+    return { celdas, detalles, sinCompetencia: [...sinCompetencia], sinPeriodo };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- curso cambia junto con cursoId
   }, [mallaCompetencias.estado, registroListo, hiloListo, cursoId, resultadosCurso, errorHilo, registroNotas, estudiantes, competencias, registroAspectos, instrumentosCurso]);
 
@@ -1595,6 +1613,36 @@ function RegistroPage({
         ))}
       </section>
 
+      {/* Etapa 1 — «ver la nota por dentro»: desglose de la casilla pulsada (solo lectura) */}
+      {celdaDesglose && (
+        <div role="dialog" aria-modal="true" aria-label="De dónde sale esta nota"
+          onClick={(e) => { if (e.target === e.currentTarget) setCeldaDesglose(null); }}
+          style={{ position: "fixed", inset: 0, background: "rgba(15,23,42,.45)", zIndex: 1000, display: "flex", alignItems: "flex-start", justifyContent: "center", padding: "40px 12px", overflowY: "auto" }}>
+          <div style={{ background: "#f8fafc", borderRadius: 14, maxWidth: 760, width: "100%", padding: 16, boxShadow: "0 20px 50px rgba(15,23,42,.3)" }}>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8 }}>
+              <div>
+                <div style={{ fontSize: 11, fontWeight: 900, color: "#4338ca", textTransform: "uppercase" }}>De dónde sale esta nota</div>
+                <h3 style={{ margin: "2px 0 0", fontSize: 18, color: "#0f172a" }}>{celdaDesglose.nombre}</h3>
+              </div>
+              <button type="button" className="mini-btn" onClick={() => setCeldaDesglose(null)} aria-label="Cerrar">×</button>
+            </div>
+            <DesgloseNota desglose={desgloseCelda({
+              lectura: lecturaNube,
+              estadoCalculo: estadoCF,
+              detalle: calculoCF?.detalles?.[celdaDesglose.estId] || null,
+              notasPorCompetencia: notasGuardables[celdaDesglose.estId] || null,
+              registro: registroColumnas,
+              columna: celdaDesglose.columna,
+              periodo: celdaDesglose.periodo,
+              competencias,
+              aspectos: registroAspectos,
+              instrumentos: instrumentosCurso,
+              planes: planesDesglose,
+            })} />
+          </div>
+        </div>
+      )}
+
       {/* F7 — de dónde sale la C.F.: notas por indicador → competencia de la malla × período */}
       {(tabActiva === "Resumen" || tabActiva === "Calificaciones") && (() => {
         const desactualizadas = Object.values(notasVista).reduce((n, notas) => n + (notas?.competencias || [])
@@ -2574,6 +2622,14 @@ function RegistroPage({
                             title={`Nota a mano: ${mostrarPeriodo(per.p)}. Desde los indicadores: ${mostrarPeriodo(per.valorCalculado)}. Clic para usar el cálculo.`}
                             style={{ display: "block", margin: "2px auto 0", padding: "0 4px", fontSize: 10, fontWeight: 700, color: "#b45309", background: "#fffbeb", border: "1px solid #fcd34d", borderRadius: 4, cursor: "pointer" }}>
                             ⚠️ {mostrarPeriodo(per.valorCalculado)}
+                          </button>
+                        )}
+                        {per.p !== "" && per.p !== null && per.p !== undefined && (
+                          <button type="button" onClick={() => setCeldaDesglose({ estId: est.id, nombre: est.nombre, columna: ci, periodo: pi })}
+                            title="De dónde sale esta nota"
+                            aria-label={`De dónde sale la nota de ${est.nombre}, columna ${ci + 1}, P${pi + 1}`}
+                            style={{ display: "block", margin: "2px auto 0", padding: "0 4px", fontSize: 10, lineHeight: 1.4, color: "#4338ca", background: "#eef2ff", border: "1px solid #c7d2fe", borderRadius: 4, cursor: "pointer" }}>
+                            🔍
                           </button>
                         )}
                       </td>,
