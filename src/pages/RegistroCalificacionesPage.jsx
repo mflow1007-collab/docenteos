@@ -31,7 +31,7 @@ import { revisarListaEstudiantes } from "../utils/listaEstudiantes.js";
 import AvisoListaEstudiantes from "../components/AvisoListaEstudiantes.jsx";
 import { MINIMO_APROBATORIO, calcularResumenEstudiante, celdasDesdeIndicadores, completivaAplica, extraordinariaAplica, mostrarDecimales, mostrarPeriodo, normalizarNotasCompetencias, notaFinalPeriodo, rpInvalida } from "../utils/resumenCalificaciones.js";
 import { columnasDelRegistro } from "../utils/bloquesCompetencia.js";
-import { aceptarCalculo, editarCelda, estadoCalculoCF, notasCalculadas, vistaEnColumnas } from "../utils/registroVista.js";
+import { aceptarCalculo, editarCelda, estadoCalculoCF, notasCalculadas, textoIndicador, vistaEnColumnas } from "../utils/registroVista.js";
 import { estadoBotonGuardar, estadoLecturaRegistro, escrituraRegistroPermitida, notasPendientesParaGuardar } from "../utils/registroGuardado.js";
 import { depurarDatosLegado, idEstudiante, idsAmbiguosEstudiante, idsLegadoEstudiante } from "../utils/idEstudiante.js";
 import { useAuth } from "../context/AuthContext.jsx";
@@ -2097,7 +2097,7 @@ function RegistroPage({
                           {comp.indicadoresLogro?.length > 0 ? (
                             <ul>
                               {comp.indicadoresLogro.map((indicador, idxIl) => (
-                                <li key={`${per}-${ci}-${idxIl}`}>{indicador}</li>
+                                <li key={`${per}-${ci}-${idxIl}`}>{textoIndicador(indicador)}</li>
                               ))}
                             </ul>
                           ) : (

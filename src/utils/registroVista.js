@@ -135,3 +135,17 @@ export const aceptarCalculo = (notas, { registro, columna, periodo }) => {
     })),
   };
 };
+
+/**
+ * Texto de un indicador de logro para pintarlo. La malla llega normalizada como
+ * objeto ({ id, descripcion, texto, … }); los datos viejos o el respaldo pueden
+ * traer texto. Nunca devuelve un objeto (React no puede pintarlo: la pestaña
+ * Aspectos se rompía con cualquier curso con malla, 2026-12-02). PURO.
+ */
+export const textoIndicador = (indicador) => {
+  if (indicador === null || indicador === undefined) return "";
+  if (typeof indicador !== "object") return String(indicador);
+  const texto = [indicador.descripcion, indicador.texto, indicador.id]
+    .find((v) => typeof v === "string" && v.trim());
+  return texto ? texto.trim() : "";
+};
