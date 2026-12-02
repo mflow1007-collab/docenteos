@@ -24,4 +24,11 @@ await paso("IA — DetalleCurso: un estudiante sin notas va con cf null y «sin 
   assert.doesNotMatch(p, /cf:\s+e\.promedio \?\? 0/);
 });
 
+await paso("IA — Estudiantes: el panel IA del estudiante sin notas manda cf null", () => {
+  const p = leer("pages/EstudiantesPage.jsx");
+  assert.match(p, /cf:\s+est\.promedio \?\? null/);
+  assert.doesNotMatch(p, /cf:\s+est\.promedio \?\? 0/);
+  assert.equal(lineaEstudianteEnRiesgo({ nombre: "Nuevo", cf: null, observacion: "Nivel de riesgo: —" }), "- Nuevo: sin calificaciones registradas | Nivel de riesgo: —");
+});
+
 console.log(`\nSin datos no es 0: ${pasos} pasos, 0 fallos`);
