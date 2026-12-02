@@ -1,0 +1,331 @@
+{
+ "generadoCon": "consolidarNotaEstudiante / consolidarNotaAspecto @ c7b5f39 (= db2ba01)",
+ "estudiante": {
+  "un instrumento": {
+   "valorCalculado": 76,
+   "esParcial": false,
+   "pendientes": [],
+   "evaluados": [
+    "a__e1"
+   ],
+   "ponderacionEvaluada": 100,
+   "advertenciaPonderacion": "Tus instrumentos suman 25/100",
+   "origenResultados": [
+    "a__e1"
+   ]
+  },
+  "varios sin ponderación (pesa su valor máximo)": {
+   "valorCalculado": 71,
+   "esParcial": false,
+   "pendientes": [],
+   "evaluados": [
+    "a__e1",
+    "b__e1",
+    "c__e1"
+   ],
+   "ponderacionEvaluada": 100,
+   "advertenciaPonderacion": null,
+   "origenResultados": [
+    "a__e1",
+    "b__e1",
+    "c__e1"
+   ]
+  },
+  "varios con ponderación 70/30": {
+   "valorCalculado": 72.5,
+   "esParcial": false,
+   "pendientes": [],
+   "evaluados": [
+    "a__e1",
+    "b__e1"
+   ],
+   "ponderacionEvaluada": 100,
+   "advertenciaPonderacion": null,
+   "origenResultados": [
+    "a__e1",
+    "b__e1"
+   ]
+  },
+  "ponderación que no suma 100 (40/40)": {
+   "valorCalculado": 55,
+   "esParcial": false,
+   "pendientes": [],
+   "evaluados": [
+    "a__e1",
+    "b__e1"
+   ],
+   "ponderacionEvaluada": 100,
+   "advertenciaPonderacion": "Tus instrumentos suman 80/100",
+   "origenResultados": [
+    "a__e1",
+    "b__e1"
+   ]
+  },
+  "mezcla con y sin ponderación": {
+   "valorCalculado": 69.09,
+   "esParcial": false,
+   "pendientes": [],
+   "evaluados": [
+    "a__e1",
+    "b__e1"
+   ],
+   "ponderacionEvaluada": 100,
+   "advertenciaPonderacion": "Tus instrumentos suman 110/100",
+   "origenResultados": [
+    "a__e1",
+    "b__e1"
+   ]
+  },
+  "pendiente y «no entregó» no cuentan": {
+   "valorCalculado": 80,
+   "esParcial": true,
+   "pendientes": [
+    "b",
+    "c"
+   ],
+   "evaluados": [
+    "a__e1"
+   ],
+   "ponderacionEvaluada": 25,
+   "advertenciaPonderacion": null,
+   "origenResultados": [
+    "a__e1"
+   ]
+  },
+  "un cero evaluado sí cuenta": {
+   "valorCalculado": 50,
+   "esParcial": false,
+   "pendientes": [],
+   "evaluados": [
+    "a__e1",
+    "b__e1"
+   ],
+   "ponderacionEvaluada": 100,
+   "advertenciaPonderacion": "Tus instrumentos suman 50/100",
+   "origenResultados": [
+    "a__e1",
+    "b__e1"
+   ]
+  },
+  "actividad excluida": {
+   "valorCalculado": 60,
+   "esParcial": false,
+   "pendientes": [],
+   "evaluados": [
+    "a__e1"
+   ],
+   "ponderacionEvaluada": 100,
+   "advertenciaPonderacion": "Tus instrumentos suman 50/100",
+   "origenResultados": [
+    "a__e1"
+   ]
+  },
+  "sin resultados": {
+   "valorCalculado": null,
+   "esParcial": false,
+   "pendientes": [
+    "a",
+    "b"
+   ],
+   "evaluados": [],
+   "ponderacionEvaluada": 0,
+   "advertenciaPonderacion": "Tus instrumentos suman 50/100",
+   "origenResultados": []
+  },
+  "el máximo del resultado manda sobre el del instrumento": {
+   "valorCalculado": 88.24,
+   "esParcial": false,
+   "pendientes": [],
+   "evaluados": [
+    "a__e1"
+   ],
+   "ponderacionEvaluada": 100,
+   "advertenciaPonderacion": null,
+   "origenResultados": [
+    "a__e1"
+   ]
+  },
+  "resultado de un instrumento que no está en la lista": {
+   "valorCalculado": 40,
+   "esParcial": false,
+   "pendientes": [],
+   "evaluados": [
+    "a__e1"
+   ],
+   "ponderacionEvaluada": 100,
+   "advertenciaPonderacion": "Tus instrumentos suman 25/100",
+   "origenResultados": [
+    "a__e1"
+   ]
+  }
+ },
+ "aspecto": {
+  "rúbrica por filas: la parte de I1": {
+   "valorCalculado": 78.13,
+   "esParcial": false,
+   "pendientes": [],
+   "evaluados": [
+    "rub__e1"
+   ],
+   "ponderacionEvaluada": 100,
+   "advertenciaPonderacion": "Tus instrumentos suman 50/100",
+   "origenResultados": [
+    "rub__e1"
+   ],
+   "puntajeMaximo": 50,
+   "valorCalculadoPuntos": 39.07
+  },
+  "rúbrica por filas: la parte de I2": {
+   "valorCalculado": 72.22,
+   "esParcial": false,
+   "pendientes": [],
+   "evaluados": [
+    "rub__e1"
+   ],
+   "ponderacionEvaluada": 100,
+   "advertenciaPonderacion": "Tus instrumentos suman 50/100",
+   "origenResultados": [
+    "rub__e1"
+   ],
+   "puntajeMaximo": 50,
+   "valorCalculadoPuntos": 36.11
+  },
+  "rúbrica sin filas del indicador: vale el resultado completo": {
+   "valorCalculado": 76,
+   "esParcial": false,
+   "pendientes": [],
+   "evaluados": [
+    "rub__e1"
+   ],
+   "ponderacionEvaluada": 100,
+   "advertenciaPonderacion": "Tus instrumentos suman 50/100",
+   "origenResultados": [
+    "rub__e1"
+   ],
+   "puntajeMaximo": 33,
+   "valorCalculadoPuntos": 25.08
+  },
+  "dos instrumentos 70/30 en un indicador de 34": {
+   "valorCalculado": 72.5,
+   "esParcial": false,
+   "pendientes": [],
+   "evaluados": [
+    "a__e1",
+    "b__e1"
+   ],
+   "ponderacionEvaluada": 100,
+   "advertenciaPonderacion": null,
+   "origenResultados": [
+    "a__e1",
+    "b__e1"
+   ],
+   "puntajeMaximo": 34,
+   "valorCalculadoPuntos": 24.65
+  },
+  "aspecto sin máximo (100 por defecto)": {
+   "valorCalculado": 68,
+   "esParcial": false,
+   "pendientes": [],
+   "evaluados": [
+    "a__e1"
+   ],
+   "ponderacionEvaluada": 100,
+   "advertenciaPonderacion": "Tus instrumentos suman 25/100",
+   "origenResultados": [
+    "a__e1"
+   ],
+   "puntajeMaximo": 100,
+   "valorCalculadoPuntos": 68
+  },
+  "2do B, Bruno — U1_I1": {
+   "valorCalculado": 88,
+   "esParcial": false,
+   "pendientes": [],
+   "evaluados": [
+    "ins_U1_I1__e1"
+   ],
+   "ponderacionEvaluada": 100,
+   "advertenciaPonderacion": "Tus instrumentos suman 34/100",
+   "origenResultados": [
+    "ins_U1_I1__e1"
+   ],
+   "puntajeMaximo": 34,
+   "valorCalculadoPuntos": 29.92
+  },
+  "2do B, Bruno — U1_I2": {
+   "valorCalculado": 88,
+   "esParcial": false,
+   "pendientes": [],
+   "evaluados": [
+    "ins_U1_I2__e1"
+   ],
+   "ponderacionEvaluada": 100,
+   "advertenciaPonderacion": "Tus instrumentos suman 33/100",
+   "origenResultados": [
+    "ins_U1_I2__e1"
+   ],
+   "puntajeMaximo": 33,
+   "valorCalculadoPuntos": 29.04
+  },
+  "2do B, Bruno — U1_I3": {
+   "valorCalculado": 88,
+   "esParcial": false,
+   "pendientes": [],
+   "evaluados": [
+    "ins_U1_I3__e1"
+   ],
+   "ponderacionEvaluada": 100,
+   "advertenciaPonderacion": "Tus instrumentos suman 33/100",
+   "origenResultados": [
+    "ins_U1_I3__e1"
+   ],
+   "puntajeMaximo": 33,
+   "valorCalculadoPuntos": 29.04
+  },
+  "2do B, Bruno — U2_I1": {
+   "valorCalculado": 75,
+   "esParcial": false,
+   "pendientes": [],
+   "evaluados": [
+    "ins_U2_I1__e1"
+   ],
+   "ponderacionEvaluada": 100,
+   "advertenciaPonderacion": "Tus instrumentos suman 34/100",
+   "origenResultados": [
+    "ins_U2_I1__e1"
+   ],
+   "puntajeMaximo": 34,
+   "valorCalculadoPuntos": 25.5
+  },
+  "2do B, Bruno — U2_I2": {
+   "valorCalculado": 75,
+   "esParcial": false,
+   "pendientes": [],
+   "evaluados": [
+    "ins_U2_I2__e1"
+   ],
+   "ponderacionEvaluada": 100,
+   "advertenciaPonderacion": "Tus instrumentos suman 33/100",
+   "origenResultados": [
+    "ins_U2_I2__e1"
+   ],
+   "puntajeMaximo": 33,
+   "valorCalculadoPuntos": 24.75
+  },
+  "2do B, Bruno — U2_I3": {
+   "valorCalculado": 75,
+   "esParcial": false,
+   "pendientes": [],
+   "evaluados": [
+    "ins_U2_I3__e1"
+   ],
+   "ponderacionEvaluada": 100,
+   "advertenciaPonderacion": "Tus instrumentos suman 33/100",
+   "origenResultados": [
+    "ins_U2_I3__e1"
+   ],
+   "puntajeMaximo": 33,
+   "valorCalculadoPuntos": 24.75
+  }
+ }
+}
