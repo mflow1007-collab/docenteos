@@ -1,6 +1,7 @@
 import { normalizarHorarioCurso, crearHorarioPorJornada } from "./horarioCurso.js";
 import { depurarDatosLegado, idEstudiante, idsAmbiguosEstudiante, idsLegadoEstudiante } from "./idEstudiante.js";
 import { cfDelRegistro } from "../services/informesSeguimiento.js";
+import { contarPorTramo } from "./promediosCurso.js";
 
 function enriquecerCursoInicial(curso, indice = 0) {
   const ahora = Date.now();
@@ -8,16 +9,8 @@ function enriquecerCursoInicial(curso, indice = 0) {
   const estudiantesDetalle = Array.isArray(curso.estudiantesDetalle) ? curso.estudiantesDetalle : [];
   const jornadaTipo = curso.jornadaTipo || (curso.nivel === "Secundaria" ? "Secundaria" : "Primaria");
   const horario = normalizarHorarioCurso(curso.horario || crearHorarioPorJornada(jornadaTipo, curso.nivel));
-  const resumenGrado = estudiantesDetalle.reduce(
-    (acum, estudiante) => {
-      if (estudiante.promedio >= 90) acum.excelente += 1;
-      else if (estudiante.promedio >= 70) acum.bueno += 1;
-      else if (estudiante.promedio >= 60) acum.regular += 1;
-      else acum.riesgo += 1;
-      return acum;
-    },
-    { excelente: 0, bueno: 0, regular: 0, riesgo: 0 }
-  );
+  // Sin nota: a «sinNotas», nunca a «en riesgo»
+  const resumenGrado = contarPorTramo(estudiantesDetalle);
 
   return {
     ...curso,

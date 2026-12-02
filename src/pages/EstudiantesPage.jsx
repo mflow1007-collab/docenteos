@@ -173,7 +173,7 @@ function EstudiantesPage({
         grado: est.grado || "",
         estudiantesEnRiesgo: [{
           nombre:             est.nombre,
-          cf:                 est.promedio ?? 0,
+          cf:                 est.promedio ?? null, // sin notas: «sin calificaciones registradas», no 0
           asistencia:         est.asistencia ?? null,
           observacion:        `Nivel de riesgo: ${est.nivelRiesgo || "—"}`,
           competenciasDebiles: [],

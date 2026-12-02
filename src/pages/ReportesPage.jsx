@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { AIService } from "../services/ai/AIService.js";
 import { conFundamento } from "../services/fundamentoDoctrinalService.js";
 import "./ReportesPage.css";
+import { mostrarPromedio, promedioGlobal, textoSobreCursos, tienePromedio } from "../utils/promediosCurso.js";
 
 function barWidth(valor, max) {
   if (!max || !valor) return "0%";
@@ -43,11 +44,8 @@ export default function ReportesPage({
     [cursos, cursoId]
   );
 
-  const globalPromedio = useMemo(() => {
-    if (!cursosFiltrados.length) return 0;
-    const suma = cursosFiltrados.reduce((acc, c) => acc + (c.promedio ?? 0), 0);
-    return Math.round(suma / cursosFiltrados.length);
-  }, [cursosFiltrados]);
+  // Solo los cursos con notas; un curso sin notas no cuenta como 0
+  const global = useMemo(() => promedioGlobal(cursosFiltrados), [cursosFiltrados]);
 
   const globalEstudiantes = useMemo(
     () => cursosFiltrados.reduce((acc, c) => acc + (c.estudiantes ?? 0), 0),
@@ -71,7 +69,7 @@ export default function ReportesPage({
   );
 
   const maxPromedio = useMemo(
-    () => Math.max(...cursosFiltrados.map((c) => c.promedio ?? 0), 1),
+    () => Math.max(...cursosFiltrados.filter((c) => tienePromedio(c.promedio)).map((c) => c.promedio), 1),
     [cursosFiltrados]
   );
 
@@ -280,9 +278,10 @@ export default function ReportesPage({
           <span className="rep-kpi-valor">{globalEstudiantes}</span>
           <span className="rep-kpi-label">Estudiantes</span>
         </div>
-        <div className={`rep-kpi ${clasificarPromedio(globalPromedio).cls}`}>
-          <span className="rep-kpi-valor">{globalPromedio}</span>
+        <div className={`rep-kpi ${tienePromedio(global.valor) ? clasificarPromedio(global.valor).cls : ""}`}>
+          <span className="rep-kpi-valor">{mostrarPromedio(global.valor)}</span>
           <span className="rep-kpi-label">Promedio general</span>
+          {global.total > 0 && <small className="rep-kpi-label">{textoSobreCursos(global)}</small>}
         </div>
         <div className="rep-kpi nivel-excelente">
           <span className="rep-kpi-valor">{globalDestacados}</span>
@@ -299,7 +298,9 @@ export default function ReportesPage({
         <h2>Promedio por curso</h2>
         <div className="rep-tabla">
           {cursosFiltrados.map((c) => {
-            const { label, cls } = clasificarPromedio(c.promedio ?? 0);
+            // Sin notas: «Sin datos», sin barra y sin clasificación (no «0 · En riesgo»)
+            const conNotas = tienePromedio(c.promedio);
+            const { label, cls } = conNotas ? clasificarPromedio(c.promedio) : { label: "Sin datos", cls: "" };
             return (
               <div key={c.id} className="rep-fila">
                 <div className="rep-fila-info">
@@ -307,12 +308,14 @@ export default function ReportesPage({
                   <span className="rep-fila-area">{c.area}</span>
                 </div>
                 <div className="rep-barra-wrap">
-                  <div
-                    className={`rep-barra ${cls}`}
-                    style={{ width: barWidth(c.promedio, maxPromedio) }}
-                  />
+                  {conNotas && (
+                    <div
+                      className={`rep-barra ${cls}`}
+                      style={{ width: barWidth(c.promedio, maxPromedio) }}
+                    />
+                  )}
                 </div>
-                <span className={`rep-badge ${cls}`}>{c.promedio ?? 0} · {label}</span>
+                <span className={`rep-badge ${cls}`}>{conNotas ? `${c.promedio} · ${label}` : "Sin datos"}</span>
               </div>
             );
           })}
