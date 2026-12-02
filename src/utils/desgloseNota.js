@@ -37,6 +37,35 @@ export const fechaCorta = (iso = "") => {
   return m ? `${Number(m[3])} ${MESES[Number(m[2]) - 1]} ${m[1]}` : "";
 };
 
+// La app guarda «tema: … || "Tema no definido"» en la raíz (firebase.js, guardarPlanificacionDetallada):
+// ese texto de relleno no es un título
+const RELLENO_TITULO = new Set(["tema no definido"]);
+const textoTitulo = (v) => {
+  const t = String(v ?? "").trim();
+  return t && !RELLENO_TITULO.has(t.toLowerCase()) ? t : "";
+};
+
+/**
+ * Título del plan para «Plan: …». Orden, según cómo guarda la app un plan
+ * (guardarPlanificacionDetallada y construirCapaCurricular):
+ *   1. capaCurricular.secuencia (= metadatos.tema || metadatos.titulo del plan);
+ *   2. contenido.metadatos.tema / .titulo (la misma fuente, si el plan no tiene capa);
+ *   3. metadatos.tema / .titulo y titulo en la raíz (documentos que no guardó la app,
+ *      p. ej. el plan sembrado en el emulador);
+ *   4. tema en la raíz (la app lo rellena con «Tema no definido» si no hay tema: se ignora).
+ * PURO.
+ */
+export const tituloDePlan = (p = {}) => {
+  const capa = p.capaCurricular || p.contenido?.capaCurricular || {};
+  const candidatos = [
+    capa.secuencia,
+    p.contenido?.metadatos?.tema, p.contenido?.metadatos?.titulo,
+    p.metadatos?.tema, p.metadatos?.titulo, p.titulo,
+    p.tema,
+  ];
+  return candidatos.map(textoTitulo).find(Boolean) || "";
+};
+
 /**
  * Referencias mínimas de los planes para «Plan: … · Clase N». Acepta el documento del
  * plan (con capaCurricular en la raíz o en contenido). PURO.
@@ -46,10 +75,9 @@ export const referenciasDePlanes = (planes = []) => Object.fromEntries((planes |
   .filter((p) => p?.id)
   .map((p) => {
     const capa = p.capaCurricular || p.contenido?.capaCurricular || {};
-    const meta = p.contenido?.metadatos || {};
     const clases = Object.fromEntries((capa.clases || []).filter((c) => c?.claseId)
       .map((c) => [String(c.claseId), { numeroClase: c.numeroClase ?? null, titulo: c.titulo || "" }]));
-    return [String(p.id), { secuencia: capa.secuencia || meta.tema || meta.titulo || p.tema || "", clases }];
+    return [String(p.id), { secuencia: tituloDePlan(p), clases }];
   }));
 
 /** Origen de la celda de UNA competencia, como la deja notasCalculadas. */

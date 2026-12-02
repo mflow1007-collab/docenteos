@@ -265,6 +265,25 @@ check("plan: sin plan, sin clase, no encontrado", () => {
   igual(lineas, ["sin plan", "Plan: Viajes y turismo · sin clase", "plan no encontrado"], "planes");
 });
 
+check("título del plan: capa curricular, contenido.metadatos, raíz (titulo/metadatos) y «Tema no definido» ignorado", () => {
+  const refs = referenciasDePlanes([
+    // Como lo guarda la app: tema en la raíz, contenido.metadatos y capa con secuencia
+    { id: "app", tema: "Viajes y turismo", contenido: { metadatos: { tema: "Viajes y turismo" } }, capaCurricular: { secuencia: "Viajes y turismo", clases: [] } },
+    // Plan sin capa: el título sale de contenido.metadatos
+    { id: "sinCapa", tema: "Tema no definido", contenido: { metadatos: { titulo: "La comida" } } },
+    // Documento que no guardó la app (como el sembrado en el emulador): titulo y metadatos en la raíz
+    { id: "emulador", titulo: "Plan de prueba (emulador)", metadatos: { grado: "1ro" }, capaCurricular: { clases: [] } },
+    { id: "metaRaiz", metadatos: { tema: "Mi familia" }, titulo: "otro" },
+    // Solo el relleno de la app: sin título
+    { id: "relleno", tema: "Tema no definido", contenido: { metadatos: {} }, capaCurricular: { secuencia: "" } },
+  ]);
+  igual(Object.fromEntries(Object.entries(refs).map(([k, v]) => [k, v.secuencia])),
+    { app: "Viajes y turismo", sinCapa: "La comida", emulador: "Plan de prueba (emulador)", metaRaiz: "Mi familia", relleno: "" }, "títulos");
+  const calc = comoElRegistro({ ...datos2doB("ana"), resultados: datos2doB("ana").resultados.map((x) => ({ ...x, planificacionId: "emulador", claseId: "" })) });
+  igual(desglose(calc, { columna: 0, periodo: 1, competencias: compUna, aspectos: aspectos2doB, instrumentos: instrumentos2doB, planes: refs })
+    .competencias[0].indicadores[0].resultados[0].plan, "Plan: Plan de prueba (emulador) · sin clase", "línea del plan");
+});
+
 console.log("\nSolo lectura (código)\n");
 const fuente = (ruta) => readFileSync(new URL(`../src/${ruta}`, import.meta.url), "utf8");
 check("el desglose no lee ni escribe: desgloseNota.js y DesgloseNota.jsx no importan Firebase ni servicios", () => {
