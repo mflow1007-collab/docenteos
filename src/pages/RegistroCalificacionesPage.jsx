@@ -32,7 +32,7 @@ import AvisoListaEstudiantes from "../components/AvisoListaEstudiantes.jsx";
 import { MINIMO_APROBATORIO, calcularResumenEstudiante, celdasDesdeIndicadores, completivaAplica, extraordinariaAplica, mostrarDecimales, mostrarPeriodo, normalizarNotasCompetencias, notaFinalPeriodo, rpInvalida } from "../utils/resumenCalificaciones.js";
 import { columnasDelRegistro } from "../utils/bloquesCompetencia.js";
 import { aceptarCalculo, editarCelda, estadoCalculoCF, notasCalculadas, textoIndicador, vistaEnColumnas } from "../utils/registroVista.js";
-import { estadoBotonGuardar, estadoLecturaNotasHilo, estadoLecturaRegistro, escrituraNotasIndicadorPermitida, escrituraRegistroPermitida, notasPendientesParaGuardar, subirNotasIndicador } from "../utils/registroGuardado.js";
+import { aceptarCalculoConLectura, estadoBotonGuardar, estadoLecturaNotasHilo, estadoLecturaRegistro, escrituraNotasIndicadorPermitida, escrituraRegistroPermitida, notasPendientesParaGuardar, subirNotasIndicador } from "../utils/registroGuardado.js";
 import { depurarDatosLegado, idEstudiante, idsAmbiguosEstudiante, idsLegadoEstudiante } from "../utils/idEstudiante.js";
 import { useAuth } from "../context/AuthContext.jsx";
 import { AIService } from "../services/ai/AIService.js";
@@ -933,11 +933,16 @@ function RegistroPage({
   const aceptarCalculoNota = async (estudiante, aspecto) => {
     const notaId = `${estudiante.id}_${aspecto.aspectoId}`;
     try {
-      const { valorObtenido } = await aceptarCalculoAutomatico({
-        cursoId,
-        estudianteId: estudiante.id,
-        aspectoId: aspecto.aspectoId,
-      });
+      // Sin lectura «ok» de las notas del hilo no se escribe (misma regla que el guardado de 900 ms)
+      const resultado = await aceptarCalculoConLectura(
+        { cursoId, estudianteId: estudiante.id, aspectoId: aspecto.aspectoId },
+        { lecturaNotas: lecturaNotasHilo, aceptar: aceptarCalculoAutomatico },
+      );
+      if (!resultado.aceptado) {
+        setMensajeGuardado({ tipo: "error", texto: "🚫 No se pudieron leer las notas por indicador: el cálculo no se acepta para no pisar lo que hay en la nube. Recarga la página para intentarlo de nuevo." });
+        return;
+      }
+      const { valorObtenido } = resultado;
       setRegistroNotas((prev) => ({
         ...prev,
         [notaId]: {

@@ -94,3 +94,13 @@ export const subirNotasIndicador = async (lote = [], { lecturaNotas, guardar } =
   await Promise.all(lote.map((nota) => guardar(nota)));
   return { escritas: lote.length, bloqueadas: 0 };
 };
+
+/**
+ * «Aceptar» el cálculo automático de una nota por indicador: la misma condición
+ * que el guardado de 900 ms (lectura de notas del hilo «ok», 2026-12-02). Sin
+ * ella no llama a `aceptar` y devuelve { aceptado: false }. PURO salvo `aceptar`.
+ */
+export const aceptarCalculoConLectura = async (args, { lecturaNotas, aceptar } = {}) => {
+  if (!escrituraNotasIndicadorPermitida(lecturaNotas)) return { aceptado: false, motivo: "sin_lectura" };
+  return { aceptado: true, ...(await aceptar(args)) };
+};

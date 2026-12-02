@@ -7,14 +7,14 @@
  * Ejecutar:  node scripts/test-notas-indicador-sin-lectura.mjs
  *
  * Cubre estadoLecturaNotasHilo, subirNotasIndicador (con un guardar espía, en
- * lugar de guardarRegistroNota) y el guardado al desmontar, y que la página use
+ * lugar de guardarRegistroNota), «Aceptar» el cálculo y el guardado al desmontar, y que la página use
  * las reglas en los dos sitios que escriben notas por indicador.
  * NO cubre: la página montada en un navegador (se comprueba en el emulador).
  */
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import {
-  escrituraNotasIndicadorPermitida, estadoLecturaNotasHilo, notasPendientesParaGuardar, subirNotasIndicador,
+  aceptarCalculoConLectura, escrituraNotasIndicadorPermitida, estadoLecturaNotasHilo, notasPendientesParaGuardar, subirNotasIndicador,
 } from "../src/utils/registroGuardado.js";
 
 let pasos = 0;
@@ -71,6 +71,24 @@ await paso("la página usa las reglas en el temporizador de 900 ms y al desmonta
   // guardarRegistroNota no se llama directamente en ningún otro sitio de la página
   const directas = p.match(/guardarRegistroNota\(nota\)/g) || [];
   assert.equal(directas.length, 1, "solo el guardado al desmontar llama directo (tras notasPendientesParaGuardar)");
+});
+
+await paso("«Aceptar» el cálculo: sin lectura de notas «ok» no llama a aceptarCalculoAutomatico", async () => {
+  const llamadas = [];
+  const aceptar = async (args) => { llamadas.push(args); return { notaId: "est-1_asp-1", valorObtenido: 22.25 }; };
+  const args = { cursoId: "A", estudianteId: "est-1", aspectoId: "asp-1" };
+  assert.deepEqual(await aceptarCalculoConLectura(args, { lecturaNotas: "error", aceptar }), { aceptado: false, motivo: "sin_lectura" });
+  assert.deepEqual(await aceptarCalculoConLectura(args, { lecturaNotas: "cargando", aceptar }), { aceptado: false, motivo: "sin_lectura" });
+  assert.equal(llamadas.length, 0);
+  assert.deepEqual(await aceptarCalculoConLectura(args, { lecturaNotas: "ok", aceptar }), { aceptado: true, notaId: "est-1_asp-1", valorObtenido: 22.25 });
+  assert.deepEqual(llamadas, [args]);
+});
+
+await paso("la página pasa «Aceptar» por aceptarCalculoConLectura y avisa si no escribe", () => {
+  const p = readFileSync(new URL("../src/pages/RegistroCalificacionesPage.jsx", import.meta.url), "utf8");
+  assert.match(p, /aceptarCalculoConLectura\(\s*\{ cursoId, estudianteId: estudiante\.id, aspectoId: aspecto\.aspectoId \},\s*\{ lecturaNotas: lecturaNotasHilo, aceptar: aceptarCalculoAutomatico \},\s*\);/);
+  assert.match(p, /if \(!resultado\.aceptado\) \{\s*setMensajeGuardado\(\{ tipo: "error"/);
+  assert.equal((p.match(/aceptarCalculoAutomatico\(/g) || []).length, 0, "la página no llama directo a aceptarCalculoAutomatico");
 });
 
 console.log(`\nNotas por indicador sin lectura: ${pasos} pasos, 0 fallos`);
