@@ -123,7 +123,7 @@ check("Bruno P2: casilla 82 (exacto 81,50), 163/200, seis indicadores con su pla
   igual([c.origen, c.total], ["calculada", { puntos: "163", maximo: "200", porcentaje: "81.50" }], "competencia");
   igual(c.indicadores.map((i) => [i.codigo, i.puntos, i.maximo]), [["I1", "29.92", "34"], ["I2", "29.04", "33"], ["I3", "29.04", "33"], ["I1", "25.50", "34"], ["I2", "24.75", "33"], ["I3", "24.75", "33"]], "indicadores");
   const r = c.indicadores[0].resultados[0];
-  igual([r.instrumento, r.puntos, r.fecha, r.plan, r.evidencia, r.peso, r.porFilas], ["Rúbrica U1_I1", "29.92 / 34", "evaluado el 30 nov 2026", "Plan: Viajes y turismo · Clase 3 (Travel guide)", "Producto", "peso 100 %", false], "resultado");
+  igual([r.instrumento, r.puntos, r.fecha, r.plan, r.evidencia, r.peso, r.porFilas], ["Rúbrica U1_I1", "29.92 / 34", "evaluado el 30 nov 2026", "Plan: Viajes y turismo · Clase 3 (Travel guide)", "Producto", "peso sobre lo evaluado: 100 %", false], "resultado");
   igual(c.indicadores[3].resultados[0].plan, "Plan: Comida · clase no encontrada", "clase que no está en el plan");
   igual(c.noCuenta, [], "nada fuera");
 });
@@ -176,7 +176,7 @@ check("peso de cada instrumento (70/30) y fecha del resultado", () => {
   const calc = comoElRegistro(datosBloque);
   const col = calc.registro.columnas.findIndex((c) => c.id === "CE-LEI2 / CE-LEI3");
   const i04 = desglose(calc, { ...ctx, columna: col, periodo: 1 }).competencias[0].indicadores.find((i) => i.codigo === "ING-2-I04");
-  igual(i04.resultados.map((x) => [x.instrumento, x.peso, x.fecha]), [["Lista «How to get there»", "peso 70 %", "evaluado el 30 nov 2026"], ["Diálogo en parejas", "peso 30 %", "evaluado el 30 nov 2026"]], "I04");
+  igual(i04.resultados.map((x) => [x.instrumento, x.peso, x.fecha]), [["Lista «How to get there»", "peso sobre lo evaluado: 70 %", "evaluado el 30 nov 2026"], ["Diálogo en parejas", "peso sobre lo evaluado: 30 %", "evaluado el 30 nov 2026"]], "I04");
 });
 check("ponderaciones que no suman 100 (40/40): una línea lo dice, con el peso normalizado (50/50); 70/30 y un solo instrumento no", () => {
   const datos = {
@@ -189,18 +189,48 @@ check("ponderaciones que no suman 100 (40/40): una línea lo dice, con el peso n
   const d = desglose(calc, { ...ctx, instrumentos: datos.instrumentos, columna: col, periodo: 1 });
   cuadra(d, calc, col, 1, "40/40");
   const i07 = d.competencias[1].indicadores.find((i) => i.codigo === "ING-2-I07");
-  igual([i07.ponderacion, i07.resultados.map((x) => x.peso)], ["Las ponderaciones suman 80; se reparten en proporción", ["peso 50 %", "peso 50 %"]], "I07");
+  igual([i07.ponderacion, i07.resultados.map((x) => x.peso)], ["Las ponderaciones configuradas suman 80 (incluye instrumentos pendientes); se reparten en proporción", ["peso sobre lo evaluado: 50 %", "peso sobre lo evaluado: 50 %"]], "I07");
   const i04 = d.competencias[0].indicadores.find((i) => i.codigo === "ING-2-I04");
   igual(i04.ponderacion, "", "70/30 suma 100: sin aviso");
   const bruno = desglose(comoElRegistro(datos2doB("bruno")), { columna: 0, periodo: 1, competencias: compUna, aspectos: aspectos2doB, instrumentos: instrumentos2doB });
   igual(bruno.competencias[0].indicadores.map((i) => i.ponderacion), ["", "", "", "", "", ""], "un solo instrumento: sin aviso");
 });
-check("«No cuenta» en su celda: ajuste manual en dos períodos (P1 y P2) y pendiente; el indicador local aparte", () => {
+check("70/30 con el de 30 pendiente (regla 11): nota 100 parcial, peso 100 % sobre lo evaluado; aviso solo si no suma 100", () => {
+  const compI = [{ id: "C1", nombre: "Comunicativa", indicadoresLogro: [{ id: "I1" }] }];
+  const aspI = [{ aspectoId: "A1", indicadorId: "I1", puntajeMaximo: 34, estado: "activo" }];
+  const base = (ponderaciones, estadoB) => {
+    const instrumentos = [
+      { id: "x70", nombre: "Rúbrica", aspectoRegistroIds: ["A1"], valorMaximo: 10, ponderacion: ponderaciones[0] },
+      { id: "x30", nombre: "Lista", aspectoRegistroIds: ["A1"], valorMaximo: 10, ponderacion: ponderaciones[1] },
+    ];
+    const resultados = [{ resultadoId: "r70", instrumentoId: "x70", estudianteId: "e1", estado: "evaluado", puntajeObtenido: 10, puntajeMaximo: 10, fechaEvaluacion: P2 }];
+    if (estadoB) resultados.push({ resultadoId: "r30", instrumentoId: "x30", estudianteId: "e1", estado: estadoB, puntajeObtenido: null, puntajeMaximo: 10, fechaEvaluacion: P2 });
+    const calc = comoElRegistro({ competencias: compI, aspectos: aspI, instrumentos, resultados, notas: [{ aspectoId: "A1", estudianteId: "e1", valorObtenido: 34 }], ids: ["e1"] });
+    const d = desglose(calc, { columna: 0, periodo: 1, competencias: compI, aspectos: aspI, instrumentos });
+    cuadra(d, calc, 0, 1, `70/30 ${estadoB || "sin resultado"}`);
+    return d.competencias[0];
+  };
+  for (const [estadoB, texto] of [["pendiente", "pendiente"], ["no_entrego", "no entregó"], [null, "sin resultado"]]) {
+    const c = base([70, 30], estadoB);
+    const i1 = c.indicadores[0];
+    igual([c.valor, i1.puntos, i1.maximo, i1.porcentaje], ["100", "34", "34", "100"], `nota 100 (${texto})`);
+    igual(i1.resultados.map((x) => x.peso), ["peso sobre lo evaluado: 100 %"], `peso (${texto})`);
+    igual(i1.parcial, `Nota parcial: sobre lo evaluado. Pendiente: «Lista» (${texto})`, `parcial (${texto})`);
+    igual(i1.ponderacion, "", `70/30 suma 100: sin aviso (${texto})`);
+    igual(c.noCuenta, [], `no se repite en «No cuenta» (${texto})`);
+  }
+  // La misma situación con una configuración que no suma 100 (60/30): sí avisa, y la nota no cambia
+  const c = base([60, 30], "pendiente");
+  igual([c.valor, c.indicadores[0].ponderacion], ["100", "Las ponderaciones configuradas suman 90 (incluye instrumentos pendientes); se reparten en proporción"], "60/30");
+});
+check("«No cuenta» en su celda: ajuste manual en dos períodos (P1 y P2); el pendiente va en «Nota parcial», no se repite; el indicador local aparte", () => {
   const calc = comoElRegistro(datosBloque);
   const col = calc.registro.columnas.findIndex((c) => c.id === "CE-LEI2 / CE-LEI3");
   const p2 = desglose(calc, { ...ctx, columna: col, periodo: 1 });
   igual(p2.competencias[0].noCuenta.map((n) => n.motivo), ["ajuste_manual_varios_periodos"], "C02 en P2");
-  igual(p2.competencias[1].noCuenta.map((n) => n.motivo), ["pendiente"], "C03");
+  igual(p2.competencias[1].noCuenta.map((n) => n.motivo), [], "C03: el pendiente no se repite en «No cuenta»");
+  igual(p2.competencias[1].indicadores.find((i) => i.codigo === "ING-2-I07").parcial,
+    "Nota parcial: sobre lo evaluado. Pendiente: «Pendiente» (pendiente)", "I07 parcial");
   igual(p2.fueraDeMalla.map((n) => n.indicadorId), ["IL-LOCAL-x1"], "fuera de la malla");
   const p1 = desglose(calc, { ...ctx, columna: col, periodo: 0 });
   igual(p1.competencias[0].noCuenta.map((n) => n.motivo), ["ajuste_manual_varios_periodos"], "C02 en P1");

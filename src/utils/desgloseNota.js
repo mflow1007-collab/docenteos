@@ -75,6 +75,14 @@ const lineaPlan = (resultado, planes) => {
   return { texto: `Plan: ${nombre} · Clase ${clase.numeroClase ?? "?"}${clase.titulo ? ` (${clase.titulo})` : ""}`, plan: nombre };
 };
 
+const ETIQUETA_PENDIENTE = {
+  pendiente: "pendiente",
+  no_entrego: "no entregó",
+  sin_resultado: "sin resultado",
+  otro_periodo: "evaluado en otro período",
+  sin_periodo: "evaluado, sin período en el calendario",
+};
+
 const ETIQUETA_EVIDENCIA = { producto: "Producto", desempeno: "Desempeño", conocimiento: "Conocimiento" };
 
 /** Una línea por indicador con sus resultados (del detalle del cálculo). */
@@ -93,7 +101,14 @@ const lineaIndicador = (aspecto, { aspectos, instrumentos, planes }) => {
     manual: aspecto.manual,
     // Con dos o más instrumentos cuyas ponderaciones no suman 100 (regla 10): se dice
     ponderacion: aspecto.instrumentosConPeso >= 2 && aspecto.ponderacionTotal !== null && aspecto.ponderacionTotal !== 100
-      ? `Las ponderaciones suman ${mostrarDecimales(aspecto.ponderacionTotal)}; se reparten en proporción`
+      ? `Las ponderaciones configuradas suman ${mostrarDecimales(aspecto.ponderacionTotal)} (incluye instrumentos pendientes); se reparten en proporción`
+      : "",
+    // Regla 11 / decisión 3: lo pendiente no baja la nota; se dice qué falta y por qué
+    parcial: aspecto.esParcial && !aspecto.manual
+      ? `Nota parcial: sobre lo evaluado. Pendiente: ${(aspecto.pendientesDetalle || []).map((p) => {
+        const i = insPorId.get(p.instrumentoId) || {};
+        return `«${i.nombre || i.titulo || p.instrumentoId}» (${ETIQUETA_PENDIENTE[p.estado] || p.estado})`;
+      }).join("; ")}`
       : "",
     nota: aspecto.manual ? `nota a mano del indicador: ${mostrarDecimales(aspecto.valorManual)} de ${mostrarDecimales(aspecto.maximo)} (manda sobre los resultados)` : "",
     resultados: (aspecto.resultados || []).map((r) => {
@@ -107,7 +122,7 @@ const lineaIndicador = (aspecto, { aspectos, instrumentos, planes }) => {
         puntos: lleno(parte.puntos) ? `${mostrarDecimales(parte.puntos)} / ${mostrarDecimales(parte.maximo)}` : "",
         porFilas: Boolean(parte.porFilas),
         detalleFilas: parte.porFilas ? "filas de este indicador en la rúbrica" : "resultado completo (el instrumento no separa puntos por indicador)",
-        peso: aporte && pesoTotal > 0 ? `peso ${mostrarDecimales((aporte.peso / pesoTotal) * 100)} %` : "",
+        peso: aporte && pesoTotal > 0 ? `peso sobre lo evaluado: ${mostrarDecimales((aporte.peso / pesoTotal) * 100)} %` : "",
         fecha: r.fechaEvaluacion ? `evaluado el ${fechaCorta(r.fechaEvaluacion)}` : "sin fecha",
         plan: lineaPlan(r, planes).texto,
         evidencia: ETIQUETA_EVIDENCIA[ins.evidenciaTipo] || "",
@@ -191,7 +206,10 @@ export const desgloseCelda = ({
       salida.calculoAplicado = origen === "calculada";
     }
     const deEsta = new Set((comp.indicadoresLogro || []).map((i) => String(typeof i === "string" ? "" : i?.id || "")).filter(Boolean));
+    const enLinea = new Set((cel?.aspectos || []).filter((a) => a.esParcial && !a.manual)
+      .flatMap((a) => (a.pendientes || []).map((id) => `${a.aspectoId}|${id}`)));
     salida.noCuenta = (detalle?.noCuenta || [])
+      .filter((n) => !(["pendiente", "no_entrego"].includes(n.motivo) && enLinea.has(`${n.aspectoId}|${n.instrumentoId}`)))
       .filter((n) => n.motivo !== "fuera_de_malla" && deEsta.has(String(n.indicadorId || "")))
       .filter((n) => !Array.isArray(n.periodos) || n.periodos.includes(periodo))
       .map((n) => ({ ...n, texto: MOTIVOS_NO_CUENTA[n.motivo] || n.motivo }));

@@ -66,6 +66,7 @@ function Competencia({ c }) {
           </div>
           {ind.nota && <div style={{ ...gris, color: "#1d4ed8" }}>{ind.nota}</div>}
           {ind.ponderacion && <div style={{ ...gris, color: "#92400e" }}>{ind.ponderacion}</div>}
+          {ind.parcial && <div style={{ ...gris, color: "#92400e" }}>{ind.parcial}</div>}
           {ind.resultados.map((r) => (
             <div key={r.resultadoId || r.instrumento} style={{ ...gris, marginTop: 3, paddingLeft: 8 }}>
               <div>

@@ -266,6 +266,16 @@ export function detalleDesdeIndicadores({
   });
   const buscados = new Set(ids.filter(Boolean).map(String));
   const delEstudiante = resultados.filter((r) => buscados.has(String(r?.estudianteId || "")));
+  // Para el desglose: por qué un instrumento del indicador no cuenta en un período
+  const estadoPendiente = (insId) => {
+    const suyos = delEstudiante.filter((r) => String(r.instrumentoId) === insId);
+    if (suyos.some((r) => r.estado === "evaluado")) {
+      return suyos.some((r) => r.estado === "evaluado" && periodoDe(r) === null) ? "sin_periodo" : "otro_periodo";
+    }
+    if (suyos.some((r) => r.estado === "no_entrego")) return "no_entrego";
+    if (suyos.some((r) => r.estado === "pendiente")) return "pendiente";
+    return "sin_resultado";
+  };
   const periodoDe = (r) => {
     const fecha = String(r?.fechaEvaluacion || "").slice(0, 10);
     const corte = fecha ? proximaEntregaReportes(nivel, fecha) : null;
@@ -357,6 +367,8 @@ export function detalleDesdeIndicadores({
           valorManual: manual ? Number(nota.valorObtenido) : null,
           evaluados: c.evaluados || [],
           pendientes: c.pendientes || [],
+          // Solo informa: en qué estado está cada instrumento que no cuenta en este período
+          pendientesDetalle: (c.pendientes || []).map((insId) => ({ instrumentoId: String(insId), estado: estadoPendiente(String(insId)) })),
           esParcial: Boolean(c.esParcial),
           resultados: lista.map((r) => resumenResultado(r, indicadorId)),
           // Lo que aporta cada instrumento (consolidarNotaEstudiante): puntos, máximo y peso
