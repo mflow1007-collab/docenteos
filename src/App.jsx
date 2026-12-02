@@ -960,6 +960,9 @@ function AppInner() {
           {pagina === "biblioteca" && <BibliotecaPage onIrA={(destino) => navegar(destino)} />}
           {(pagina === "mi-registro" || pagina === "registro") && (
             <RegistroPage
+              // Un curso, un montaje: al cambiar de curso el estado se reinicia solo
+              // (no quedan observaciones, notas ni asistencia del anterior)
+              key={cursoRegistro?.id || "registro-general"}
               onVolver={() => navegar("inicio")}
               curso={cursoRegistro}
               estudiante={estudianteDetalle}

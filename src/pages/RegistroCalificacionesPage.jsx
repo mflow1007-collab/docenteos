@@ -32,7 +32,7 @@ import AvisoListaEstudiantes from "../components/AvisoListaEstudiantes.jsx";
 import { MINIMO_APROBATORIO, calcularResumenEstudiante, celdasDesdeIndicadores, completivaAplica, extraordinariaAplica, mostrarDecimales, mostrarPeriodo, normalizarNotasCompetencias, notaFinalPeriodo, rpInvalida } from "../utils/resumenCalificaciones.js";
 import { columnasDelRegistro } from "../utils/bloquesCompetencia.js";
 import { aceptarCalculo, editarCelda, estadoCalculoCF, notasCalculadas, vistaEnColumnas } from "../utils/registroVista.js";
-import { estadoBotonGuardar, estadoLecturaRegistro, escrituraRegistroPermitida } from "../utils/registroGuardado.js";
+import { estadoBotonGuardar, estadoLecturaRegistro, escrituraRegistroPermitida, notasPendientesParaGuardar } from "../utils/registroGuardado.js";
 import { depurarDatosLegado, idEstudiante, idsAmbiguosEstudiante, idsLegadoEstudiante } from "../utils/idEstudiante.js";
 import { useAuth } from "../context/AuthContext.jsx";
 import { AIService } from "../services/ai/AIService.js";
@@ -377,6 +377,9 @@ function RegistroPage({
   const marcarCambio = () => setCambioDocente(true);
   // Lectura del registro desde la nube: sin «ok» no se escribe nada (2026-12-01)
   const [lecturaRegistro, setLecturaRegistro] = useState({ cursoId: "", estado: "cargando", motivo: "" });
+  // Última lectura conocida, para el guardado al desmontar (un efecto de limpieza no ve el estado nuevo)
+  const lecturaRegistroRef = useRef(lecturaRegistro);
+  useEffect(() => { lecturaRegistroRef.current = lecturaRegistro; }, [lecturaRegistro]);
   const notasPendientesRef = useRef({});
   const estudiantesModificadosRef = useRef(new Set());
   const [guardando, setGuardando] = useState(false);
@@ -633,6 +636,23 @@ function RegistroPage({
 
     return () => {
       activo = false;
+    };
+  }, [cursoId]);
+
+  // Al desmontar (App monta la página con key = curso: cambiar de curso la
+  // desmonta), las notas por indicador pendientes del temporizador de 900 ms se
+  // guardan ya. Solo con la lectura del registro «ok» y en el curso capturado al
+  // montar, nunca en el actual (2026-12-02).
+  useEffect(() => {
+    const cursoAlMontar = cursoId;
+    return () => {
+      const lote = notasPendientesParaGuardar(Object.values(notasPendientesRef.current), {
+        cursoId: cursoAlMontar, lectura: lecturaRegistroRef.current,
+      });
+      if (!lote.length) return;
+      notasPendientesRef.current = {};
+      Promise.all(lote.map((nota) => guardarRegistroNota(nota)))
+        .catch((error) => console.error("[Registro] No se guardaron las notas por indicador pendientes al salir:", error));
     };
   }, [cursoId]);
 

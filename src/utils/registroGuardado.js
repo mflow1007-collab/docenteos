@@ -54,3 +54,13 @@ export const estadoBotonGuardar = ({ lectura, cursoId, estadoCalculo = "listo", 
   if (estadoCalculo === "cargando") return { desactivado: true, texto: "⏳ Calculando notas…" };
   return { desactivado: false, texto: "💾 Guardar" };
 };
+
+/**
+ * Notas por indicador pendientes que se guardan al desmontar la página (cambio de
+ * curso con `key`, salir de Mi Registro). Solo con la lectura del registro «ok»
+ * y solo las del curso que se desmonta (capturado al montar), nunca el actual. PURO.
+ */
+export const notasPendientesParaGuardar = (pendientes = [], { cursoId, lectura } = {}) =>
+  (escrituraRegistroPermitida(lectura, cursoId)
+    ? pendientes.filter((nota) => nota && String(nota.cursoId) === String(cursoId))
+    : []);
