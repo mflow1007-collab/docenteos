@@ -8,7 +8,7 @@
  *
  * Cubre textoIndicador (registroVista.js) con un indicador objeto y otro texto,
  * la lista pintada con react-dom/server tal como la pinta la pestaña, y que la
- * página use textoIndicador. NO cubre: la página montada en un navegador.
+ * página use textoIndicador (Aspectos y Evaluaciones). NO cubre: la página montada en un navegador.
  */
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -66,6 +66,14 @@ paso("la pestaña Aspectos usa textoIndicador (y no pinta el indicador tal cual)
   const p = readFileSync(new URL("../src/pages/RegistroCalificacionesPage.jsx", import.meta.url), "utf8");
   assert.match(p, /comp\.indicadoresLogro\.map\(\(indicador, idxIl\) => \(\s*<li key=\{`\$\{per\}-\$\{ci\}-\$\{idxIl\}`\}>\{textoIndicador\(indicador\)\}<\/li>/);
   assert.ok(!/<li key=\{`\$\{per\}-\$\{ci\}-\$\{idxIl\}`\}>\{indicador\}<\/li>/.test(p));
+});
+
+paso("la pestaña Evaluaciones también usa textoIndicador con los indicadores de la evaluación", () => {
+  const p = readFileSync(new URL("../src/pages/RegistroCalificacionesPage.jsx", import.meta.url), "utf8");
+  assert.match(p, /\(evaluacion\.indicadores \|\| \[\]\)\.map\(\(indicador, index\) => \(\s*<span key=\{`\$\{evaluacion\.id\}-ind-\$\{index\}`\}>\{textoIndicador\(indicador\)\}<\/span>/);
+  // Con los dos formatos, como la pestaña: un <span> por indicador
+  const html = renderToStaticMarkup(h("div", null, [objeto, texto].map((ind, i) => h("span", { key: i }, textoIndicador(ind)))));
+  assert.equal(html, `<div><span>${objeto.descripcion}</span><span>${texto}</span></div>`);
 });
 
 console.log(`\nAspectos con indicadores de la malla: ${pasos} pasos, 0 fallos`);

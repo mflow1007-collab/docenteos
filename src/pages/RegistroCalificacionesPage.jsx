@@ -2382,7 +2382,7 @@ function RegistroPage({
                 </div>
                 <div className="registro-indicadores-lista">
                   {(evaluacion.indicadores || []).map((indicador, index) => (
-                    <span key={`${evaluacion.id}-ind-${index}`}>{indicador}</span>
+                    <span key={`${evaluacion.id}-ind-${index}`}>{textoIndicador(indicador)}</span>
                   ))}
                 </div>
                 <div className="registro-table-scroll">
