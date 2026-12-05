@@ -484,12 +484,13 @@
           "Relaciones humanas y sociales"
         ],
         "vocabulario": [
-          "Medidas Dar y pedir información sobre sentimientos, estados físicos y necesidades",
+          "Dar y pedir información sobre sentimientos, estados físicos y necesidades",
           "Sentimientos : Je suis heureux. Je ne suis pas satisfait. Je suis désolé.",
           "Gustos y preferencias",
           "Solicitar y ofrecer informaciones sobre servicios en una ciudad",
           "Comercios y tiendas",
-          "Señales comunes"
+          "Señales comunes",
+          "Medidas"
         ],
         "gramatica": [],
         "frases": [],
@@ -561,7 +562,8 @@
           "Gustos y preferencias",
           "Solicitar y ofrecer informaciones sobre servicios en una ciudad",
           "Comercios y tiendas",
-          "Señales comunes"
+          "Señales comunes",
+          "Medidas"
         ],
         "gramatica": [
           "Oraciones negativas con ne … pas…/ ne…plus …/ ne… jamais... Nous n’allons pas à la plage dimanche prochain. Je n’ai plus mal à la tête. Je n’ai jamais peur. Oraciones imperativas Prenez la rue Émile Zola et continuez tout droit. Cliquez sur « suivant ». Oraciones interrogativas (las 3 formas de la interrogación) À quelle heure vous fermez ? À quelle heure est• ce que vous fermez ? À quelle heure fermez• vous ? Presente de indicativo de verbos que presentan algún tipo de irregularidad tales como manger, payer, acheter, manquer, vendre, (se) sentir… Ce soir nous mangeons au restaurant. Vous payez comment ? • Je paie par chèque. J’achète des croissants. Je me sens mal. Tu me manques. Condicional de cortesía Je voudrais deux bouteilles d’eau, s’il vous plaît. Pronombres interrogativos simples (que, quel, où, quand, combien…) Combien ça coûte ? Vous allez où ? Pronombres interrogativos compuestos (lequel, laquelle, lesquels y lesquelles) Regarde ces deux portables. Lequel tu préfères ? Artículos contractos (au, aux …) Tu as mal au dos. Elle a mal aux dents. Artículos partitivos (du, de la, de l’, des…) Je vais prendre du fromage et des tomates. Adverbios de cantidad (beaucoup de…, un peu de…, assez de…, trop de…) Je voudrais un peu de jus d’orange et beaucoup d’eau. Tu as assez d’argent ? Il y a trop de monde. Adverbios de intensidad (très, assez, beaucoup, peu, tout…) J’ai très peur. Adverbios de frecuencia (souvent, parfois, toujours…) J’ai souvent mal au ventre. Je me brosse toujours les dents après manger. Je prends parfois le métro. Adjetivos demostrativos (ce, cet, cette y ces) Ce bus va à l’aéroport ? Cet horaire n’est pas correct. Cette marque est très connue. Je voudrais ces chaussures. Lugar de los adjetivos Un pantalon bleu. Une grande écharpe rouge. Concordancia entre el adjetivo y el sustantivo en género y número Un pantalon bleu /Une jupe bleue. Des pantalons bleus / Des jupes bleues. Conectores et y parce que Je voudrais une baguette, deux crois- sants et un gâteau au chocolat. Je suis très contente parce que j’ai une bonne note."
@@ -626,14 +628,16 @@
         ],
         "vocabulario": [
           "Ropa",
-          "Medidas Dar y pedir información sobre sentimientos, estados físicos y necesidades",
-          "Estados físicos y necesidades : avoir faim, avoir chaud/froid, avoir peur, avoir besoin, avoir envie… Dar y pedir información sobre el estado de salud propio y de otras personas Partes del cuerpo.",
+          "Dar y pedir información sobre sentimientos, estados físicos y necesidades",
+          "Estados físicos y necesidades : avoir faim, avoir chaud/froid, avoir peur, avoir besoin, avoir envie…",
+          "Dar y pedir información sobre el estado de salud propio y de otras personas Partes del cuerpo.",
           "Enfermedades y síntomas comunes.",
           "Expresar que se siente dolor: j’ai mal à…",
           "Gustos y preferencias",
           "Solicitar y ofrecer informaciones sobre servicios en una ciudad",
           "Comercios y tiendas",
-          "Señales comunes"
+          "Señales comunes",
+          "Medidas"
         ],
         "gramatica": [],
         "frases": [],
@@ -699,7 +703,8 @@
           "Gustos y preferencias",
           "Solicitar y ofrecer informaciones sobre servicios en una ciudad",
           "Comercios y tiendas",
-          "Señales comunes"
+          "Señales comunes",
+          "Medidas"
         ],
         "gramatica": [],
         "frases": [],
@@ -765,7 +770,8 @@
           "Gustos y preferencias",
           "Solicitar y ofrecer informaciones sobre servicios en una ciudad",
           "Comercios y tiendas",
-          "Señales comunes"
+          "Señales comunes",
+          "Medidas"
         ],
         "gramatica": [],
         "frases": [],
@@ -830,7 +836,8 @@
           "Gustos y preferencias",
           "Solicitar y ofrecer informaciones sobre servicios en una ciudad",
           "Comercios y tiendas",
-          "Señales comunes"
+          "Señales comunes",
+          "Medidas"
         ],
         "gramatica": [],
         "frases": [],
@@ -901,7 +908,8 @@
           "Gustos y preferencias",
           "Solicitar y ofrecer informaciones sobre servicios en una ciudad",
           "Comercios y tiendas",
-          "Señales comunes"
+          "Señales comunes",
+          "Medidas"
         ],
         "gramatica": [],
         "frases": [],
@@ -966,7 +974,8 @@
           "Gustos y preferencias",
           "Solicitar y ofrecer informaciones sobre servicios en una ciudad",
           "Comercios y tiendas",
-          "Señales comunes"
+          "Señales comunes",
+          "Medidas"
         ],
         "gramatica": [],
         "frases": [],
@@ -1278,9 +1287,11 @@
         "Equipos tecnológicos",
         "Transporte",
         "Dinero y formas de pago",
-        "Medidas Dar y pedir información sobre sentimientos, estados físicos y necesidades",
+        "Medidas",
+        "Dar y pedir información sobre sentimientos, estados físicos y necesidades",
         "Sentimientos : Je suis heureux. Je ne suis pas satisfait. Je suis désolé.",
-        "Estados físicos y necesidades : avoir faim, avoir chaud/froid, avoir peur, avoir besoin, avoir envie… Dar y pedir información sobre el estado de salud propio y de otras personas Partes del cuerpo.",
+        "Estados físicos y necesidades : avoir faim, avoir chaud/froid, avoir peur, avoir besoin, avoir envie…",
+        "Dar y pedir información sobre el estado de salud propio y de otras personas Partes del cuerpo.",
         "Enfermedades y síntomas comunes.",
         "Expresar que se siente dolor: j’ai mal à…"
       ],
