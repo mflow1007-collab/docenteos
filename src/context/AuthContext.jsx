@@ -1,9 +1,10 @@
-import { createContext, useContext, useEffect, useState } from 'react'
+import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react'
 import { onAuthStateChanged } from 'firebase/auth'
 import { doc, onSnapshot } from 'firebase/firestore'
 import { auth, db } from '../firebase.js'
 import { normalizarPerfilParaFormulario } from '../services/perfilInstitucionalService.js'
 import { checkAndSyncExpiration } from '../services/subscriptionService.js'
+import { estadoPerfilDesdeDocumento, estadoPerfilDesdeError } from '../utils/estadoPerfil.js'
 
 // ── Context ───────────────────────────────────────────────────────────────────
 const AuthContext = createContext(null)
@@ -16,6 +17,10 @@ const AuthContext = createContext(null)
  *   perfil            → objeto raw de Firestore (perfilInstitucional)
  *   formulario        → objeto normalizado listo para formularios
  *   perfilCompleto     → boolean
+ *   perfilEstado      → "cargando" | "sin_perfil" | "listo" | "error" (D2: un fallo de
+ *                       lectura ya no se confunde con «sin perfil»)
+ *   motivoPerfil      → texto del error de lectura, si lo hubo
+ *   reintentarPerfil  → vuelve a leer el perfil (pantalla de error)
  *   cargando          → boolean
  *   suscripcion       → { status, plan, endAt, graceEndsAt, nextPaymentDueAt, lastPaymentAt, trialEndsAt }
  */
@@ -30,25 +35,31 @@ export function AuthProvider({ children }) {
   })
   const [suscripcion,    setSuscripcion]    = useState(null)
   const [perfilCompleto, setPerfilCompleto] = useState(undefined)
+  const [perfilEstado,   setPerfilEstado]   = useState('cargando')
+  const [motivoPerfil,   setMotivoPerfil]   = useState('')
+  // Cada «Reintentar» sube el contador y vuelve a suscribirse a usuarios/{uid}
+  const [intentoPerfil,  setIntentoPerfil]  = useState(0)
+  // uid cuyo perfil se está leyendo: el estado solo vuelve a «cargando» si cambia
+  const uidLeidoRef = useRef('')
+  const reintentarPerfil = useCallback(() => {
+    setPerfilEstado('cargando')
+    setMotivoPerfil('')
+    setIntentoPerfil((n) => n + 1)
+  }, [])
 
   useEffect(() => {
     if (!auth) {
       setUser(null)
       setPerfilCompleto(false)
+      setPerfilEstado('sin_perfil')
       return
     }
-
-    let unsubFirestore = null
 
     const unsubAuth = onAuthStateChanged(auth, (firebaseUser) => {
       setUser(firebaseUser)
 
-      if (unsubFirestore) {
-        unsubFirestore()
-        unsubFirestore = null
-      }
-
       if (!firebaseUser) {
+        uidLeidoRef.current = ''
         setPerfil(null)
         setRol('docente')
         setSuscripcion(null)
@@ -58,62 +69,83 @@ export function AuthProvider({ children }) {
           usoMensual:  'Pendiente de completar',
         })
         setPerfilCompleto(false)
+        setPerfilEstado('sin_perfil')
+        setMotivoPerfil('')
         return
       }
-
-      if (!db) {
-        setPerfilCompleto(true)
-        return
+      // Usuario nuevo o distinto: el perfil se vuelve a leer (efecto de abajo).
+      // El mismo usuario otra vez no reinicia nada (el efecto no se repetiría).
+      if (firebaseUser.uid !== uidLeidoRef.current) {
+        uidLeidoRef.current = firebaseUser.uid
+        setPerfilCompleto(undefined)
+        setPerfilEstado('cargando')
+        setMotivoPerfil('')
       }
-
-      unsubFirestore = onSnapshot(
-        doc(db, 'usuarios', firebaseUser.uid),
-        (snap) => {
-          const datos = snap.data() || {}
-
-          setPerfil(datos?.perfilInstitucional ?? null)
-          setRol(datos?.rol ?? 'docente')
-          setUsuarioMeta({
-            suscripcion: datos?.suscripcion ?? 'Pendiente de completar',
-            temaActivo:  datos?.temaActivo  ?? 'Pendiente de completar',
-            usoMensual:  datos?.usoMensual  ?? 'Pendiente de completar',
-          })
-          setPerfilCompleto(datos?.perfilInstitucionalCompleto === true)
-
-          // Leer campos de suscripción
-          const sub = {
-            status:           datos?.subscriptionStatus ?? null,
-            plan:             datos?.plan               ?? null,
-            endAt:            datos?.subscriptionEndAt  ?? null,
-            startAt:          datos?.subscriptionStartAt?? null,
-            graceEndsAt:      datos?.graceEndsAt        ?? null,
-            nextPaymentDueAt: datos?.nextPaymentDueAt   ?? null,
-            lastPaymentAt:    datos?.lastPaymentAt      ?? null,
-            trialEndsAt:      datos?.trialEndsAt        ?? null,
-            paymentMethod:    datos?.paymentMethod      ?? null,
-            notes:            datos?.notes              ?? '',
-          }
-          setSuscripcion(sub)
-
-          // Verificar vencimiento sin bloquear el render
-          checkAndSyncExpiration(firebaseUser.uid, datos).catch(() => {})
-        },
-        (err) => {
-          console.error('[AuthContext] Error en snapshot de Firestore:', err)
-          setPerfilCompleto(false)
-        },
-      )
     })
 
-    return () => {
-      unsubAuth()
-      if (unsubFirestore) unsubFirestore()
-    }
+    return () => unsubAuth()
   }, [])
+
+  const uid = user?.uid || ''
+  useEffect(() => {
+    if (!uid) return undefined
+    if (!db) {
+      setPerfilCompleto(true)
+      setPerfilEstado('listo')
+      return undefined
+    }
+
+    const unsubFirestore = onSnapshot(
+      doc(db, 'usuarios', uid),
+      (snap) => {
+        const datos = snap.data() || {}
+        const estado = estadoPerfilDesdeDocumento(snap)
+
+        setPerfil(datos?.perfilInstitucional ?? null)
+        setRol(datos?.rol ?? 'docente')
+        setUsuarioMeta({
+          suscripcion: datos?.suscripcion ?? 'Pendiente de completar',
+          temaActivo:  datos?.temaActivo  ?? 'Pendiente de completar',
+          usoMensual:  datos?.usoMensual  ?? 'Pendiente de completar',
+        })
+        setPerfilCompleto(estado.completo)
+        setPerfilEstado(estado.estado)
+        setMotivoPerfil('')
+
+        // Leer campos de suscripción
+        const sub = {
+          status:           datos?.subscriptionStatus ?? null,
+          plan:             datos?.plan               ?? null,
+          endAt:            datos?.subscriptionEndAt  ?? null,
+          startAt:          datos?.subscriptionStartAt?? null,
+          graceEndsAt:      datos?.graceEndsAt        ?? null,
+          nextPaymentDueAt: datos?.nextPaymentDueAt   ?? null,
+          lastPaymentAt:    datos?.lastPaymentAt      ?? null,
+          trialEndsAt:      datos?.trialEndsAt        ?? null,
+          paymentMethod:    datos?.paymentMethod      ?? null,
+          notes:            datos?.notes              ?? '',
+        }
+        setSuscripcion(sub)
+
+        // Verificar vencimiento sin bloquear el render
+        checkAndSyncExpiration(uid, datos).catch(() => {})
+      },
+      (err) => {
+        // D2: un fallo de lectura NO es «sin perfil»: no manda a la bienvenida
+        console.error('[AuthContext] Error en snapshot de Firestore:', err)
+        const estado = estadoPerfilDesdeError(err)
+        setPerfilCompleto(false)
+        setPerfilEstado(estado.estado)
+        setMotivoPerfil(estado.motivo)
+      },
+      )
+
+    return () => unsubFirestore()
+  }, [uid, intentoPerfil])
 
   const cargando =
     user === undefined ||
-    (user !== null && perfilCompleto === undefined)
+    (user !== null && perfilEstado === 'cargando')
 
   const valor = {
     user,
@@ -123,6 +155,9 @@ export function AuthProvider({ children }) {
     suscripcion,
     formulario:    normalizarPerfilParaFormulario(perfil),
     perfilCompleto: perfilCompleto ?? false,
+    perfilEstado,
+    motivoPerfil,
+    reintentarPerfil,
     cargando,
   }
 

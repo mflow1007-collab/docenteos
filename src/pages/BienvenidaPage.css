@@ -432,6 +432,17 @@ select.bp-input {
   margin-top: 5px;
 }
 
+/* Aviso: ya tiene cursos, la bienvenida no crea ninguno (D2) */
+.bp-aviso {
+  background: #EFF6FF;
+  border: 1px solid #BFDBFE;
+  border-radius: 10px;
+  padding: 12px 14px;
+  font-size: 13.5px;
+  color: #1D4ED8;
+  line-height: 1.4;
+}
+
 /* ── Botón principal ── */
 .bp-btn-primary {
   display: flex;
