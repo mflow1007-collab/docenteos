@@ -96,6 +96,19 @@ function PantallaCarga() {
 }
 
 // ── Perfil sin leer (D2) ──────────────────────────────────────────────────────
+// Pieza 2: si queda algo sin subir, no se sale sin que el docente lo confirme (D4)
+async function salirDesdeErrorPerfil() {
+  try {
+    await cerrarSesion()
+  } catch (error) {
+    if (error?.name !== 'ErrorCierreConPendientes') return
+    const lista = error.fallos.flatMap((f) => f.descripciones).map((d) => `• ${d}`).join('\n')
+    if (window.confirm(`No se pudo subir a la nube:\n${lista}\n\n¿Salir sin guardar? Se borra de este equipo y no se puede deshacer.`)) {
+      await cerrarSesion({ sinGuardar: true })
+    }
+  }
+}
+
 function PantallaErrorPerfil({ motivo = '', onReintentar }) {
   return (
     <div role="alert" style={{
@@ -117,7 +130,7 @@ function PantallaErrorPerfil({ motivo = '', onReintentar }) {
             style={{ padding: '8px 16px', borderRadius: 8, border: 0, background: '#2563EB', color: '#fff', fontWeight: 700, cursor: 'pointer' }}>
             Reintentar
           </button>
-          <button type="button" onClick={() => cerrarSesion()}
+          <button type="button" onClick={() => salirDesdeErrorPerfil()}
             style={{ padding: '8px 16px', borderRadius: 8, border: '1px solid #cbd5e1', background: '#fff', color: '#334155', fontWeight: 700, cursor: 'pointer' }}>
             Cerrar sesión
           </button>

@@ -850,6 +850,15 @@ const normalizarTextoClave = (texto = "") =>
     .replace(/[^a-z0-9]+/g, "-")
     .replace(/(^-|-$)/g, "");
 
+// ─── Pieza 2 del bloqueante: nada se escribe en local después de «Cerrar sesión» ──
+// cerrarSesion lo marca justo antes de borrar las claves; AuthContext lo quita al
+// entrar un usuario. Sin Firebase configurado (modo local) se escribe como antes.
+let cierreSesionEnCurso = false;
+export const marcarCierreSesion = (valor) => { cierreSesionEnCurso = Boolean(valor); };
+export const cierreSesionActivo = () => cierreSesionEnCurso;
+export const puedeEscribirLocal = () =>
+  !cierreSesionEnCurso && (!isFirebaseConfigured || Boolean(auth?.currentUser));
+
 const leerMapaLocal = (clave) => {
   try {
     return JSON.parse(localStorage.getItem(clave) || "{}");
@@ -859,6 +868,8 @@ const leerMapaLocal = (clave) => {
 };
 
 const guardarMapaLocal = (clave, mapa) => {
+  // Pieza 2: después de «Cerrar sesión» (o sin usuario) no se escribe nada en local
+  if (!puedeEscribirLocal()) return;
   try {
     localStorage.setItem(clave, JSON.stringify(mapa));
   } catch {

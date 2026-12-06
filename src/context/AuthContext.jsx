@@ -1,7 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react'
 import { onAuthStateChanged } from 'firebase/auth'
 import { doc, onSnapshot } from 'firebase/firestore'
-import { auth, db } from '../firebase.js'
+import { auth, db, marcarCierreSesion } from '../firebase.js'
 import { normalizarPerfilParaFormulario } from '../services/perfilInstitucionalService.js'
 import { checkAndSyncExpiration } from '../services/subscriptionService.js'
 import { estadoPerfilDesdeDocumento, estadoPerfilDesdeError } from '../utils/estadoPerfil.js'
@@ -56,6 +56,8 @@ export function AuthProvider({ children }) {
     }
 
     const unsubAuth = onAuthStateChanged(auth, (firebaseUser) => {
+      // Pieza 2: el cierre de sesión impide escribir en local hasta que entra alguien
+      if (firebaseUser) marcarCierreSesion(false)
       setUser(firebaseUser)
 
       if (!firebaseUser) {

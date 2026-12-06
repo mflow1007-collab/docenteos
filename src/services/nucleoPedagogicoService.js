@@ -14,6 +14,7 @@ import { aplicarAjusteManual, construirPayloadNota } from "../utils/notaRegistro
 import { estudianteDocId, TOPE_EVIDENCIAS_EXPEDIENTE, TOPE_TIMELINE_EXPEDIENTE } from "./expedienteEstudianteService";
 import { aplicarNotaEnCelda } from "./hiloPedagogico.js";
 import { ponerEnLote, repartirEnLotes } from "../utils/lotesFirestore.js";
+import { registrarPendiente } from "./pendientesLocales.js";
 
 const VALOR_INSTRUMENTO = {
   "Rúbrica": 100,
@@ -173,7 +174,7 @@ const guardarEvidenciaLocal = (cursoId, evidencia) => {
   }
 };
 
-const guardarEvidenciaFirestore = async (evidencia) => {
+export const guardarEvidenciaFirestore = async (evidencia) => {
   if (!auth?.currentUser || !db) return;
   const uid = auth.currentUser.uid;
   const evidenciaRef = doc(db, "usuarios", uid, "evidenciasPedagogicas", evidencia.id);
@@ -552,6 +553,11 @@ export const sincronizarEvaluacionPedagogica = async ({ instrumento, aplicacion,
   if (rEvidencia.status === "rejected") {
     console.error("[nucleo] No se guardó la evidencia:", rEvidencia.reason);
     fallosNube.push("evidencia");
+    // Pieza 1: queda apuntada con su dueño y se reintenta al entrar o al volver la conexión
+    registrarPendiente({
+      uid: auth?.currentUser?.uid || "", tipo: "evidencia_legacy", id: evidencia.id, datos: evidencia,
+      descripcion: `Evidencia de instrumento: ${evidencia.contexto?.instrumento || "instrumento"} (${evidencia.referencias?.estudianteNombre || evidencia.referencias?.estudianteId || "estudiante"})`,
+    });
   }
   if (rExpediente.status === "rejected") {
     console.error("[nucleo] No se actualizó el expediente:", rExpediente.reason);
