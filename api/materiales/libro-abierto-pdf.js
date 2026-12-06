@@ -1,3 +1,5 @@
+import { autorizarLectorLibro, firmarUrlLibro, secretoFirmaLibro, verificarFirmaLibro } from "../_libroAbiertoFirma.js";
+
 const BASE_URL = "https://libroabierto-be.azurewebsites.net";
 const PDF_URL_TTL_MS = 60 * 60 * 1000;
 const PDF_RANGE_CACHE_TTL_MS = 6 * 60 * 60 * 1000;
@@ -187,204 +189,6 @@ function redirectToPdf(pdfUrl, res) {
   return res.end();
 }
 
-function escapeHtml(value) {
-  return String(value || "")
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;")
-    .replace(/'/g, "&#39;");
-}
-
-function parseContentRange(value) {
-  const match = String(value || "").match(/\/(\d+)\s*$/);
-  return match ? Number(match[1]) : 0;
-}
-
-async function getPdfLength(pdfUrl) {
-  const rangeResponse = await fetch(pdfUrl, {
-    headers: {
-      "Accept": "application/pdf,*/*",
-      "Range": "bytes=0-0",
-      "User-Agent": "DocenteOS-Lector/1.0",
-    },
-  });
-  const rangeLength = parseContentRange(rangeResponse.headers.get("content-range"));
-  if (rangeLength > 0) return rangeLength;
-
-  const headResponse = await fetch(pdfUrl, {
-    method: "HEAD",
-    headers: {
-      "Accept": "application/pdf,*/*",
-      "User-Agent": "DocenteOS-Lector/1.0",
-    },
-  });
-  const headLength = Number(headResponse.headers.get("content-length") || 0);
-  if (headResponse.ok && headLength > 0) return headLength;
-
-  throw new Error("No fue posible determinar el tamaño del PDF.");
-}
-
-function renderViewer({ fallbackUrl, pdfLength, title }, res) {
-  const pdfSource = JSON.stringify(fallbackUrl);
-  const pdfSize = Number(pdfLength || 0);
-  const viewerTitle = escapeHtml(title || "Libro Abierto MINERD");
-  res.statusCode = 200;
-  res.setHeader("Content-Type", "text/html; charset=utf-8");
-  res.setHeader("Cache-Control", "private, max-age=3600");
-  return res.end(`<!doctype html>
-<html lang="es">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>${viewerTitle}</title>
-  <style>
-    html, body { min-height: 100%; margin: 0; background: #e5e7eb; color: #111827; font-family: Inter, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
-    body { display: grid; grid-template-rows: auto 1fr; }
-    .toolbar { position: sticky; top: 0; z-index: 2; display: flex; align-items: center; justify-content: center; gap: 8px; padding: 10px; background: #0f172a; color: #ffffff; box-shadow: 0 2px 12px rgba(15, 23, 42, 0.24); }
-    .toolbar strong { max-width: 38vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
-    button, a { min-height: 34px; border: 1px solid #334155; border-radius: 8px; padding: 0 10px; background: #ffffff; color: #0f172a; font: inherit; font-size: 13px; font-weight: 800; text-decoration: none; cursor: pointer; }
-    button:disabled { opacity: 0.45; cursor: default; }
-    .page-label { min-width: 92px; text-align: center; font-size: 13px; font-weight: 800; }
-    .stage { min-height: 0; overflow: auto; padding: 18px; text-align: center; }
-    canvas { max-width: 100%; height: auto; background: #ffffff; box-shadow: 0 10px 26px rgba(15, 23, 42, 0.2); }
-    .status { margin: 64px auto; max-width: 420px; color: #475569; font-weight: 800; }
-    @media (max-width: 700px) {
-      .toolbar { flex-wrap: wrap; }
-      .toolbar strong { order: -1; flex-basis: 100%; max-width: 100%; text-align: center; }
-      .stage { padding: 10px; }
-    }
-  </style>
-</head>
-<body>
-  <header class="toolbar">
-    <strong>${viewerTitle}</strong>
-    <button id="prev" type="button">Anterior</button>
-    <span class="page-label"><span id="pageNum">1</span> / <span id="pageCount">...</span></span>
-    <button id="next" type="button">Siguiente</button>
-    <button id="zoomOut" type="button">-</button>
-    <button id="zoomIn" type="button">+</button>
-  </header>
-  <main class="stage">
-    <p id="status" class="status">Cargando lector...</p>
-    <canvas id="pageCanvas"></canvas>
-  </main>
-  <script type="module">
-    import * as pdfjsLib from "https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/build/pdf.min.mjs";
-    pdfjsLib.GlobalWorkerOptions.workerSrc = "https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/build/pdf.worker.min.mjs";
-
-    const source = ${pdfSource};
-    const canvas = document.getElementById("pageCanvas");
-    const context = canvas.getContext("2d");
-    const status = document.getElementById("status");
-    const pageNum = document.getElementById("pageNum");
-    const pageCount = document.getElementById("pageCount");
-    const prev = document.getElementById("prev");
-    const next = document.getElementById("next");
-    const zoomOut = document.getElementById("zoomOut");
-    const zoomIn = document.getElementById("zoomIn");
-
-    let pdf = null;
-    let currentPage = 1;
-    let scale = Math.min(1.15, Math.max(0.72, (window.innerWidth - 48) / 900));
-    let rendering = false;
-    let pendingPage = null;
-
-    function updateButtons() {
-      prev.disabled = !pdf || currentPage <= 1 || rendering;
-      next.disabled = !pdf || currentPage >= pdf.numPages || rendering;
-      zoomOut.disabled = rendering || scale <= 0.55;
-      zoomIn.disabled = rendering || scale >= 1.8;
-    }
-
-    async function renderPage(number) {
-      rendering = true;
-      updateButtons();
-      status.textContent = "Cargando pagina " + number + "...";
-      status.hidden = false;
-
-      const page = await pdf.getPage(number);
-      const viewport = page.getViewport({ scale });
-      canvas.width = Math.floor(viewport.width);
-      canvas.height = Math.floor(viewport.height);
-      await page.render({ canvasContext: context, viewport }).promise;
-
-      currentPage = number;
-      pageNum.textContent = String(currentPage);
-      status.hidden = true;
-      rendering = false;
-      updateButtons();
-
-      if (pendingPage !== null) {
-        const nextPage = pendingPage;
-        pendingPage = null;
-        renderPage(nextPage);
-      }
-    }
-
-    function queueRender(number) {
-      const bounded = Math.min(Math.max(number, 1), pdf.numPages);
-      if (rendering) {
-        pendingPage = bounded;
-        return;
-      }
-      renderPage(bounded).catch(showError);
-    }
-
-    function showError(error) {
-      rendering = false;
-      updateButtons();
-      status.hidden = false;
-      status.textContent = "No fue posible mostrar este libro. " + (error?.message || error?.name || "");
-      console.error(error);
-    }
-
-    prev.addEventListener("click", () => queueRender(currentPage - 1));
-    next.addEventListener("click", () => queueRender(currentPage + 1));
-    zoomOut.addEventListener("click", () => {
-      scale = Math.max(0.55, scale - 0.1);
-      queueRender(currentPage);
-    });
-    zoomIn.addEventListener("click", () => {
-      scale = Math.min(1.8, scale + 0.1);
-      queueRender(currentPage);
-    });
-
-    class DocenteOSRangeTransport extends pdfjsLib.PDFDataRangeTransport {
-      requestDataRange(begin, end) {
-        fetch(source, {
-          headers: { Range: "bytes=" + begin + "-" + (end - 1) },
-        })
-          .then((response) => {
-            if (!response.ok && response.status !== 206) {
-              throw new Error("Rango no disponible: " + response.status);
-            }
-            return response.arrayBuffer();
-          })
-          .then((buffer) => this.onDataRange(begin, new Uint8Array(buffer)))
-          .catch(showError);
-      }
-    }
-
-    const transport = new DocenteOSRangeTransport(${pdfSize}, null);
-    transport.transportReady();
-
-    pdfjsLib.getDocument({
-      range: transport,
-      disableAutoFetch: true,
-      disableStream: true,
-      disableWorker: true,
-      rangeChunkSize: 65536,
-    }).promise.then((loadedPdf) => {
-      pdf = loadedPdf;
-      pageCount.textContent = String(pdf.numPages);
-      queueRender(1);
-    }).catch(showError);
-  </script>
-</body>
-</html>`);
-}
-
 async function streamPdf(pdfUrl, req, res, options = {}) {
   const range = req.headers?.range || (options.forceRange ? "bytes=0-65535" : "");
   const cached = getCachedRange(pdfUrl, range);
@@ -472,39 +276,76 @@ async function streamPdf(pdfUrl, req, res, options = {}) {
   return Readable.fromWeb(response.body).pipe(res);
 }
 
-export default async function handler(req, res) {
-  if (!["GET", "HEAD"].includes(req.method)) {
-    res.setHeader("Allow", "GET, HEAD");
-    return res.status(405).json({ error: "Método no permitido" });
-  }
-
-  try {
-    const reqUrl = new URL(req.url || "", "http://localhost");
-    const bookId = normalizeBookId(req.query?.id || reqUrl.searchParams.get("id"));
-
-    if (!isValidBookId(bookId)) {
-      return res.status(400).json({ error: "ID de libro inválido" });
+/**
+ * Lectura de un libro de Libro Abierto dentro de DocenteOS (auditoría beta 2.1).
+ *
+ * Dos pasos, porque el visor es un <iframe> y no puede mandar cabeceras:
+ *  1. ?id=<libro>&firmar=1 con «Authorization: Bearer <token de Firebase>» y el
+ *     correo verificado → { url, exp }: URL firmada, 3 horas, ligada al libro y al uid.
+ *  2. GET de esa URL (?id=…&stream=1&u=…&exp=…&sig=…) → el PDF, con descarga por
+ *     partes (Range). Sin firma, caducada o de otro libro → 401.
+ * La firma y el token se comprueban ANTES de llamar a Libro Abierto.
+ */
+export function crearHandlerLibroAbiertoPdf({ verificarToken } = {}) {
+  return async function handler(req, res) {
+    if (!["GET", "HEAD"].includes(req.method)) {
+      res.setHeader("Allow", "GET, HEAD");
+      return res.status(405).json({ error: "Método no permitido" });
     }
 
-    const stream = req.query?.stream === "1" || reqUrl.searchParams.get("stream") === "1";
-    const viewer = req.query?.viewer === "1" || reqUrl.searchParams.get("viewer") === "1";
-    const rangeMode = req.query?.range === "1" || reqUrl.searchParams.get("range") === "1";
-    const pdfUrl = await resolvePdfUrl(bookId);
+    try {
+      const reqUrl = new URL(req.url || "", "http://localhost");
+      const parametro = (nombre) => req.query?.[nombre] ?? reqUrl.searchParams.get(nombre);
+      const bookId = normalizeBookId(parametro("id"));
 
-    if (viewer) {
-      const fallbackUrl = `/api/materiales/libro-abierto-pdf?id=${encodeURIComponent(bookId)}&stream=1`;
-      const pdfLength = await getPdfLength(pdfUrl);
-      return renderViewer({ fallbackUrl, pdfLength, title: req.query?.title || reqUrl.searchParams.get("title") }, res);
+      if (!isValidBookId(bookId)) {
+        return res.status(400).json({ error: "ID de libro inválido" });
+      }
+
+      const secreto = secretoFirmaLibro();
+
+      if (parametro("firmar") === "1") {
+        res.setHeader("Cache-Control", "no-store");
+        const acceso = await autorizarLectorLibro(req.headers?.authorization, verificarToken ? { verificarToken } : {});
+        if (!acceso.ok) return res.status(acceso.status).json({ error: acceso.error });
+        if (!secreto) {
+          return res.status(500).json({ error: "El lector de libros no está configurado en el servidor (LIBRO_ABIERTO_URL_SECRET)." });
+        }
+        return res.status(200).json(firmarUrlLibro({ bookId, uid: acceso.user.uid, secreto }));
+      }
+
+      const firma = verificarFirmaLibro({
+        bookId,
+        uid: parametro("u"),
+        exp: parametro("exp"),
+        sig: parametro("sig"),
+        secreto,
+      });
+      if (!firma.ok) {
+        if (firma.motivo === "sin_secreto") {
+          return res.status(500).json({ error: "El lector de libros no está configurado en el servidor (LIBRO_ABIERTO_URL_SECRET)." });
+        }
+        return res.status(401).json({
+          error: firma.motivo === "caducada" ? "El enlace del libro caducó. Vuelve a abrirlo desde la Biblioteca." : "No autorizado",
+        });
+      }
+
+      const stream = parametro("stream") === "1";
+      const rangeMode = parametro("range") === "1";
+      const pdfUrl = await resolvePdfUrl(bookId);
+
+      if (stream) {
+        return streamPdf(pdfUrl, req, res, { forceRange: rangeMode });
+      }
+      return redirectToPdf(pdfUrl, res);
+    } catch (error) {
+      const statusCode = error?.statusCode || 500;
+      return res.status(statusCode).json({
+        error: "No fue posible abrir el libro en DocenteOS",
+        detail: error?.message || String(error),
+      });
     }
-    if (stream) {
-      return streamPdf(pdfUrl, req, res, { forceRange: rangeMode });
-    }
-    return redirectToPdf(pdfUrl, res);
-  } catch (error) {
-    const statusCode = error?.statusCode || 500;
-    return res.status(statusCode).json({
-      error: "No fue posible abrir el libro en DocenteOS",
-      detail: error?.message || String(error),
-    });
-  }
+  };
 }
+
+export default crearHandlerLibroAbiertoPdf();
