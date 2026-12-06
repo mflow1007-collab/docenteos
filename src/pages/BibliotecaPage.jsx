@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { listarMaterialesBiblioteca } from "../services/fuenteMonitorService.js";
+import { pedirUrlFirmadaLibro } from "../services/libroAbiertoLector.js";
+import { auth } from "../firebase.js";
 import "./BibliotecaPage.css";
 
 const FILTRO_TODOS = "todos";
@@ -79,11 +81,13 @@ function buildLibroAbiertoLectorUrl(material) {
   return `https://libroabierto.minerd.gob.do/${encodeURIComponent(material.nivel)}/${encodeURIComponent(material.grado)}/${encodeURIComponent(material.asignatura)}/${encodeURIComponent(bookId)}/lector`;
 }
 
+// Libros de Libro Abierto: el visor no usa una URL fija. Al abrirlo se pide al
+// servidor, con el token en la cabecera, una URL firmada de 10 minutos (auditoría 2.1).
+function getLibroAbiertoLecturaId(material) {
+  return getLibroAbiertoBookId(material);
+}
+
 function getReaderUrl(material) {
-  const bookId = getLibroAbiertoBookId(material);
-  if ((material?.fuenteId === "minerd-libro-abierto" || bookId) && bookId) {
-    return `/api/materiales/libro-abierto-pdf?id=${encodeURIComponent(bookId)}&stream=1`;
-  }
   if (material?.lectorUrl) {
     return material.lectorUrl;
   }
@@ -106,6 +110,7 @@ export default function BibliotecaPage({
   const [cargando, setCargando] = useState(true);
   const [mensaje, setMensaje] = useState(null);
   const [materialLeyendo, setMaterialLeyendo] = useState(null);
+  const [lectorFirmado, setLectorFirmado] = useState({ url: "", error: "", cargando: false });
   const [busqueda, setBusqueda] = useState("");
   const [nivel, setNivel] = useState(FILTRO_TODOS);
   const [grado, setGrado] = useState(FILTRO_TODOS);
@@ -118,6 +123,21 @@ export default function BibliotecaPage({
       return [];
     }
   });
+
+  // Al abrir un libro de Libro Abierto, pedir su URL firmada; al cerrar, se descarta.
+  const libroAbiertoLeyendo = materialLeyendo?.libroAbiertoId || "";
+  useEffect(() => {
+    if (!libroAbiertoLeyendo) {
+      setLectorFirmado({ url: "", error: "", cargando: false });
+      return undefined;
+    }
+    let vigente = true;
+    setLectorFirmado({ url: "", error: "", cargando: true });
+    pedirUrlFirmadaLibro(libroAbiertoLeyendo, { obtenerToken: () => auth?.currentUser?.getIdToken() })
+      .then(({ url }) => { if (vigente) setLectorFirmado({ url, error: "", cargando: false }); })
+      .catch((error) => { if (vigente) setLectorFirmado({ url: "", error: error?.message || "No fue posible abrir el libro.", cargando: false }); });
+    return () => { vigente = false; };
+  }, [libroAbiertoLeyendo]);
 
   useEffect(() => {
     let activo = true;
@@ -259,7 +279,8 @@ export default function BibliotecaPage({
         <section className="biblioteca-grid">
           {filtrados.map((material) => {
             const id = material.id || material.idOrigen || material.titulo;
-            const readerUrl = getReaderUrl(material);
+            const libroAbiertoId = getLibroAbiertoLecturaId(material);
+            const readerUrl = libroAbiertoId ? "" : getReaderUrl(material);
             const fuenteUrl = buildLibroAbiertoLectorUrl(material) || material.archivoUrl || material.origen || readerUrl;
             const esFavorito = favoritosSet.has(id);
             const portadaDisponible = material.portadaUrl && !portadasFallidas.has(id);
@@ -304,8 +325,8 @@ export default function BibliotecaPage({
                   <button
                     className="biblioteca-btn primary"
                     type="button"
-                    onClick={() => setMaterialLeyendo({ ...material, readerUrl, fuenteUrl })}
-                    disabled={!readerUrl}
+                    onClick={() => setMaterialLeyendo({ ...material, readerUrl, fuenteUrl, libroAbiertoId })}
+                    disabled={!readerUrl && !libroAbiertoId}
                   >
                     Leer
                   </button>
@@ -351,10 +372,14 @@ export default function BibliotecaPage({
               </div>
             </div>
             <div className="biblioteca-reader-frame">
-              {materialLeyendo.readerUrl ? (
+              {materialLeyendo.libroAbiertoId && lectorFirmado.cargando ? (
+                <div className="biblioteca-reader-empty" role="status">Abriendo el libro…</div>
+              ) : materialLeyendo.libroAbiertoId && lectorFirmado.error ? (
+                <div className="biblioteca-reader-empty" role="alert">{lectorFirmado.error}</div>
+              ) : (materialLeyendo.libroAbiertoId ? lectorFirmado.url : materialLeyendo.readerUrl) ? (
                 <iframe
                   title={materialLeyendo.titulo || "Libro"}
-                  src={materialLeyendo.readerUrl}
+                  src={materialLeyendo.libroAbiertoId ? lectorFirmado.url : materialLeyendo.readerUrl}
                   loading="lazy"
                 />
               ) : (
