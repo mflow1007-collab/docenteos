@@ -4,6 +4,8 @@ import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom'
 import './index.css'
 import { AuthProvider, useAuth } from './context/AuthContext.jsx'
 import AppErrorBoundary from './components/AppErrorBoundary.jsx'
+import { destinoDelUsuario } from './utils/estadoPerfil.js'
+import { cerrarSesion } from './auth.js'
 
 const App = lazy(() => import('./App.jsx'))
 const LoginPage = lazy(() => import('./pages/LoginPage.jsx'))
@@ -13,11 +15,17 @@ const Admin = lazy(() => import('./admin/Admin.jsx'))
 
 // ── Router ────────────────────────────────────────────────────────────────────
 function DocenteOSRouter() {
-  const { user, perfilCompleto, cargando } = useAuth()
+  const { user, perfilCompleto, perfilEstado, motivoPerfil, reintentarPerfil, cargando } = useAuth()
 
   if (cargando) return <PantallaCarga />
 
-  const destino = !user ? '/login' : perfilCompleto ? '/' : '/bienvenida'
+  // D2: si no se pudo leer el perfil, pantalla de error con «Reintentar».
+  // Nunca la bienvenida (que crea cursos) por un fallo de lectura.
+  const salida = destinoDelUsuario({ user, perfilEstado, perfilCompleto })
+  if (salida === 'error') {
+    return <PantallaErrorPerfil motivo={motivoPerfil} onReintentar={reintentarPerfil} />
+  }
+  const destino = salida === 'cargando' ? '/login' : salida
 
   return (
     <AppErrorBoundary resetKey={user?.uid || 'anon'} autoReloadOnChunkError>
@@ -82,6 +90,38 @@ function PantallaCarga() {
         }} />
         <p style={{ fontSize: 14, opacity: 0.8, margin: 0 }}>Cargando DocenteOS…</p>
         <style>{`@keyframes spin { to { transform: rotate(360deg); } }`}</style>
+      </div>
+    </div>
+  )
+}
+
+// ── Perfil sin leer (D2) ──────────────────────────────────────────────────────
+function PantallaErrorPerfil({ motivo = '', onReintentar }) {
+  return (
+    <div role="alert" style={{
+      minHeight: '100vh',
+      display: 'flex',
+      alignItems: 'center',
+      justifyContent: 'center',
+      padding: 24,
+      background: 'linear-gradient(135deg, #1E40AF 0%, #2563EB 100%)',
+    }}>
+      <div style={{ background: '#fff', borderRadius: 14, padding: '24px 28px', maxWidth: 440, textAlign: 'center' }}>
+        <h1 style={{ fontSize: 20, margin: '0 0 8px', color: '#0f172a' }}>No se pudo leer tu perfil</h1>
+        <p style={{ fontSize: 14, color: '#475569', margin: '0 0 6px' }}>
+          Tus datos siguen guardados. Revisa la conexión y vuelve a intentarlo.
+        </p>
+        {motivo && <p style={{ fontSize: 12, color: '#94a3b8', margin: '0 0 16px' }}>Detalle: {motivo}</p>}
+        <div style={{ display: 'flex', gap: 10, justifyContent: 'center' }}>
+          <button type="button" onClick={onReintentar}
+            style={{ padding: '8px 16px', borderRadius: 8, border: 0, background: '#2563EB', color: '#fff', fontWeight: 700, cursor: 'pointer' }}>
+            Reintentar
+          </button>
+          <button type="button" onClick={() => cerrarSesion()}
+            style={{ padding: '8px 16px', borderRadius: 8, border: '1px solid #cbd5e1', background: '#fff', color: '#334155', fontWeight: 700, cursor: 'pointer' }}>
+            Cerrar sesión
+          </button>
+        </div>
       </div>
     </div>
   )
