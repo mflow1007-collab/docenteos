@@ -1066,13 +1066,16 @@ export const evidenciasVigentes = (evidencias = [], resultados = null) => {
  */
 export const consolidarNotaEstudiante = ({ instrumentos = [], resultados = [] }) => {
   // F4 (B1): una actividad excluida por el docente no cuenta ni queda pendiente
-  const { instrumentosNormalizados, advertencia } = validarPonderacion(instrumentos.filter((ins) => !ins.excluidoDeNota));
+  const { instrumentosNormalizados, advertencia, total: ponderacionTotal } = validarPonderacion(instrumentos.filter((ins) => !ins.excluidoDeNota));
   const porInstrumento = new Map(
     resultados.map((r) => [String(r.instrumentoId), r])
   );
 
   const evaluados = [];
   const pendientes = [];
+  // Etapa 1 («ver la nota por dentro»): lo que aporta cada instrumento evaluado.
+  // Solo informa; la nota se calcula igual que antes.
+  const aportes = [];
   let puntosPonderados = 0;
   let ponderacionEvaluada = 0;
 
@@ -1092,6 +1095,15 @@ export const consolidarNotaEstudiante = ({ instrumentos = [], resultados = [] })
     puntosPonderados += proporcion * ins.ponderacionNormalizada;
     ponderacionEvaluada += ins.ponderacionNormalizada;
     evaluados.push(resultado.resultadoId || insId);
+    aportes.push({
+      instrumentoId: insId,
+      resultadoId: String(resultado.resultadoId || ""),
+      puntos: obtenido,
+      maximo,
+      proporcion,
+      // Peso del instrumento: su ponderación ya normalizada a 100 (regla 10)
+      peso: ins.ponderacionNormalizada,
+    });
   }
 
   const esParcial = pendientes.length > 0 && evaluados.length > 0;
@@ -1108,6 +1120,11 @@ export const consolidarNotaEstudiante = ({ instrumentos = [], resultados = [] })
     ponderacionEvaluada: Math.round(ponderacionEvaluada * 100) / 100,
     advertenciaPonderacion: advertencia,
     origenResultados: evaluados,
+    aportes,
+    // Suma de las ponderaciones de los instrumentos (sin normalizar) y cuántos son:
+    // el desglose avisa si no suma 100 (se reparten en proporción)
+    ponderacionTotal,
+    instrumentosConPeso: instrumentosNormalizados.length,
   };
 };
 

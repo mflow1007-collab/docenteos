@@ -1,0 +1,221 @@
+{
+ "generadoCon": "celdasDesdeIndicadores @ db2ba01",
+ "casos": {
+  "2do B calculado — ana": {
+   "celdas": {
+    "0|1": 94.82
+   },
+   "sinCompetencia": [],
+   "sinPeriodo": 0
+  },
+  "2do B ajuste manual — ana": {
+   "celdas": {
+    "0|1": 94.82
+   },
+   "sinCompetencia": [],
+   "sinPeriodo": 0
+  },
+  "2do B calculado — bruno": {
+   "celdas": {
+    "0|1": 81.5
+   },
+   "sinCompetencia": [],
+   "sinPeriodo": 0
+  },
+  "2do B ajuste manual — bruno": {
+   "celdas": {
+    "0|1": 81.5
+   },
+   "sinCompetencia": [],
+   "sinPeriodo": 0
+  },
+  "2do B calculado — carla": {
+   "celdas": {
+    "0|1": 81.255
+   },
+   "sinCompetencia": [],
+   "sinPeriodo": 0
+  },
+  "2do B ajuste manual — carla": {
+   "celdas": {
+    "0|1": 81.255
+   },
+   "sinCompetencia": [],
+   "sinPeriodo": 0
+  },
+  "2do B calculado — daniel": {
+   "celdas": {
+    "0|1": 67
+   },
+   "sinCompetencia": [],
+   "sinPeriodo": 0
+  },
+  "2do B ajuste manual — daniel": {
+   "celdas": {
+    "0|1": 67
+   },
+   "sinCompetencia": [],
+   "sinPeriodo": 0
+  },
+  "2do B calculado — elena": {
+   "celdas": {
+    "0|1": 89
+   },
+   "sinCompetencia": [],
+   "sinPeriodo": 0
+  },
+  "2do B ajuste manual — elena": {
+   "celdas": {
+    "0|1": 89
+   },
+   "sinCompetencia": [],
+   "sinPeriodo": 0
+  },
+  "2do B calculado — felix": {
+   "celdas": {
+    "0|1": 60.755
+   },
+   "sinCompetencia": [],
+   "sinPeriodo": 0
+  },
+  "2do B ajuste manual — felix": {
+   "celdas": {
+    "0|1": 60.755
+   },
+   "sinCompetencia": [],
+   "sinPeriodo": 0
+  },
+  "2do B calculado — gabriela": {
+   "celdas": {
+    "0|1": 90
+   },
+   "sinCompetencia": [],
+   "sinPeriodo": 0
+  },
+  "2do B ajuste manual — gabriela": {
+   "celdas": {
+    "0|1": 90
+   },
+   "sinCompetencia": [],
+   "sinPeriodo": 0
+  },
+  "2do B calculado — hector": {
+   "celdas": {
+    "0|1": 70
+   },
+   "sinCompetencia": [],
+   "sinPeriodo": 0
+  },
+  "2do B ajuste manual — hector": {
+   "celdas": {
+    "0|1": 70
+   },
+   "sinCompetencia": [],
+   "sinPeriodo": 0
+  },
+  "dos competencias y dos períodos": {
+   "celdas": {
+    "0|0": 85,
+    "0|1": 70,
+    "1|0": 80,
+    "1|2": 60
+   },
+   "sinCompetencia": [],
+   "sinPeriodo": 0
+  },
+  "indicador fuera de la malla (IL-LOCAL)": {
+   "celdas": {
+    "0|1": 80
+   },
+   "sinCompetencia": [
+    "IL-LOCAL-abc123"
+   ],
+   "sinPeriodo": 0
+  },
+  "resultado sin período (sin fecha y fuera del calendario)": {
+   "celdas": {
+    "0|1": 90
+   },
+   "sinCompetencia": [],
+   "sinPeriodo": 2
+  },
+  "ajuste manual en un solo período": {
+   "celdas": {
+    "0|1": 75
+   },
+   "sinCompetencia": [],
+   "sinPeriodo": 0
+  },
+  "ajuste manual que abarca dos períodos (se ignora)": {
+   "celdas": {
+    "0|0": 50,
+    "0|1": 90
+   },
+   "sinCompetencia": [],
+   "sinPeriodo": 0
+  },
+  "pendiente y «no entregó» no cuentan": {
+   "celdas": {
+    "0|1": 80
+   },
+   "sinCompetencia": [],
+   "sinPeriodo": 0
+  },
+  "aspecto inactivo y aspecto sin nota": {
+   "celdas": {
+    "0|1": 70
+   },
+   "sinCompetencia": [],
+   "sinPeriodo": 0
+  },
+  "ponderación de dos instrumentos en un indicador (70/30 y sin ponderación)": {
+   "celdas": {
+    "0|1": 70.9402985075
+   },
+   "sinCompetencia": [],
+   "sinPeriodo": 0
+  },
+  "una rúbrica para dos indicadores con filas por indicador (detalleCriterios)": {
+   "celdas": {
+    "0|1": 75.18,
+    "1|1": 76
+   },
+   "sinCompetencia": [],
+   "sinPeriodo": 0
+  },
+  "actividad excluida de la nota": {
+   "celdas": {
+    "0|1": 60
+   },
+   "sinCompetencia": [],
+   "sinPeriodo": 0
+  },
+  "ids legado: resultados y nota con el id viejo": {
+   "celdas": {
+    "0|1": 90,
+    "1|1": 60
+   },
+   "sinCompetencia": [],
+   "sinPeriodo": 0
+  },
+  "resultados y notas de otro estudiante no cuentan": {
+   "celdas": {
+    "0|1": 40
+   },
+   "sinCompetencia": [],
+   "sinPeriodo": 0
+  },
+  "curso vacío": {
+   "celdas": {},
+   "sinCompetencia": [],
+   "sinPeriodo": 0
+  },
+  "sin competencias (sin malla)": {
+   "celdas": {},
+   "sinCompetencia": [
+    "I1"
+   ],
+   "sinPeriodo": 0
+  }
+ }
+}
