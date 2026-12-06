@@ -4,7 +4,8 @@
  * El visor de la Biblioteca es un <iframe>: no puede mandar la cabecera
  * Authorization. Así que el cliente pide primero, CON su token de Firebase en la
  * cabecera, una URL firmada (HMAC-SHA256) y la pone en el iframe. La firma va
- * ligada al libro y al uid y caduca a los 10 minutos. El token de Firebase nunca
+ * ligada al libro y al uid y caduca a las 3 horas (una clase entera: el visor
+ * sigue pidiendo partes del PDF mientras se lee). El token de Firebase nunca
  * va en la URL. El GET del PDF solo acepta una firma válida y vigente.
  *
  * El prefijo "_" hace que Vercel NO publique este archivo como función.
@@ -16,7 +17,8 @@ import { createHmac, timingSafeEqual } from "node:crypto";
 import { isAdminUser, verifyFirebaseToken } from "./_firebaseAuth.js";
 
 export const RUTA_PDF_LIBRO = "/api/materiales/libro-abierto-pdf";
-export const DURACION_FIRMA_MS = 10 * 60 * 1000;
+/** Caducidad de la firma: 3 horas, para leer en clase sin que el visor se corte. */
+export const DURACION_FIRMA_MS = 3 * 60 * 60 * 1000;
 /** Margen para relojes: una firma no puede caducar más tarde de esto. */
 const MARGEN_RELOJ_MS = 60 * 1000;
 /** Mínimo razonable para el secreto (32 bytes en hex son 64 caracteres). */

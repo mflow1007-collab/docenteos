@@ -1,7 +1,7 @@
 /**
  * Libro Abierto en la Biblioteca (auditoría beta 2.1): el PDF ya no se sirve a
  * cualquiera. El cliente pide, con su token de Firebase en la cabecera y el correo
- * verificado, una URL firmada de 10 minutos ligada al libro y al uid; el GET del
+ * verificado, una URL firmada de 3 horas ligada al libro y al uid; el GET del
  * PDF solo acepta esa firma.
  *
  * Ejecutar:  node scripts/test-libro-abierto-firma.mjs
@@ -79,7 +79,7 @@ await check("correo sin verificar → 403", async () => {
   assert(res.statusCode === 403, `status ${res.statusCode}`);
   assert(!res.body?.url, "no debe dar URL");
 });
-await check("token válido y correo verificado → URL firmada de 10 minutos, sin el token dentro", async () => {
+await check("token válido y correo verificado → URL firmada de 3 horas, sin el token dentro", async () => {
   const antes = Date.now();
   const res = resFalsa();
   await handler(pedirFirma({ authorization: "Bearer verificado" }), res);
@@ -113,9 +113,13 @@ await check("sin firma → 401 y no se llama a Libro Abierto", async () => {
   assert(res.statusCode === 401, `status ${res.statusCode}`);
   assert(llamadasFuera === 0, `${llamadasFuera} llamadas fuera`);
 });
-await check("firma caducada → 401 con mensaje de volver a abrir", async () => {
+check("la caducidad es de 3 horas, como constante con nombre", () => {
+  assert(DURACION_FIRMA_MS === 3 * 60 * 60 * 1000, `DURACION_FIRMA_MS = ${DURACION_FIRMA_MS}`);
+});
+const H = 60 * 60 * 1000, MIN = 60 * 1000;
+await check("firma emitida hace 3 h + 1 s → 401 con mensaje de volver a abrir", async () => {
   llamadasFuera = 0;
-  const { url } = firmarUrlLibro({ bookId: LIBRO, uid: "uid-docente", secreto, ahora: Date.now() - DURACION_FIRMA_MS - 1000 });
+  const { url } = firmarUrlLibro({ bookId: LIBRO, uid: "uid-docente", secreto, ahora: Date.now() - 3 * H - 1000 });
   const res = await getPdf(url);
   assert(res.statusCode === 401 && /caducó/.test(res.body?.error), JSON.stringify(res.body));
   assert(llamadasFuera === 0, `${llamadasFuera} llamadas fuera`);
@@ -132,16 +136,16 @@ await check("firma de otro uid, firma alterada o caducidad estirada → 401", as
   const otroUid = url.replace("u=uid-docente", "u=uid-otro");
   const alterada = url.replace(/sig=([^&]{4})/, "sig=AAAA");
   const p = new URL(url, "http://x").searchParams;
-  const estirada = url.replace(`exp=${p.get("exp")}`, `exp=${Number(p.get("exp")) + 3600_000}`);
+  const estirada = url.replace(`exp=${p.get("exp")}`, `exp=${Number(p.get("exp")) + 2 * 3600_000}`);
   for (const u of [otroUid, alterada, estirada]) {
     const res = await getPdf(u);
     assert(res.statusCode === 401, `${u} → ${res.statusCode}`);
   }
   assert(llamadasFuera === 0, `${llamadasFuera} llamadas fuera`);
 });
-await check("firma válida y vigente → pasa la verificación (llega a Libro Abierto)", async () => {
+await check("firma emitida hace 2 h 59 min → sigue válida (llega a Libro Abierto)", async () => {
   llamadasFuera = 0;
-  const { url } = firmarUrlLibro({ bookId: LIBRO, uid: "uid-docente", secreto });
+  const { url } = firmarUrlLibro({ bookId: LIBRO, uid: "uid-docente", secreto, ahora: Date.now() - (2 * H + 59 * MIN) });
   const res = await getPdf(url);
   // El fetch falso falla a propósito: que haya UNA llamada fuera prueba que la firma se aceptó.
   assert(llamadasFuera === 1, `${llamadasFuera} llamadas fuera`);

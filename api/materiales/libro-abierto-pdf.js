@@ -281,7 +281,7 @@ async function streamPdf(pdfUrl, req, res, options = {}) {
  *
  * Dos pasos, porque el visor es un <iframe> y no puede mandar cabeceras:
  *  1. ?id=<libro>&firmar=1 con «Authorization: Bearer <token de Firebase>» y el
- *     correo verificado → { url, exp }: URL firmada, 10 minutos, ligada al libro y al uid.
+ *     correo verificado → { url, exp }: URL firmada, 3 horas, ligada al libro y al uid.
  *  2. GET de esa URL (?id=…&stream=1&u=…&exp=…&sig=…) → el PDF, con descarga por
  *     partes (Range). Sin firma, caducada o de otro libro → 401.
  * La firma y el token se comprueban ANTES de llamar a Libro Abierto.

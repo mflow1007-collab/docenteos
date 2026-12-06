@@ -82,7 +82,7 @@ function buildLibroAbiertoLectorUrl(material) {
 }
 
 // Libros de Libro Abierto: el visor no usa una URL fija. Al abrirlo se pide al
-// servidor, con el token en la cabecera, una URL firmada de 10 minutos (auditoría 2.1).
+// servidor, con el token en la cabecera, una URL firmada de 3 horas (auditoría 2.1).
 function getLibroAbiertoLecturaId(material) {
   return getLibroAbiertoBookId(material);
 }

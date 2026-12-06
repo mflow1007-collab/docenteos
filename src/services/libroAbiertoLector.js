@@ -3,7 +3,7 @@
  * de la Biblioteca (auditoría beta 2.1).
  *
  * El token de Firebase va SOLO en la cabecera Authorization, nunca en la URL. El
- * servidor devuelve una URL firmada que caduca a los 10 minutos; esa es la que va
+ * servidor devuelve una URL firmada que caduca a las 3 horas; esa es la que va
  * en el <iframe>.
  *
  * Verificación: scripts/test-libro-abierto-firma.mjs
