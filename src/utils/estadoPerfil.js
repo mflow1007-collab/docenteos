@@ -59,3 +59,13 @@ export const cursosParaAutocrear = (lectura, grados = []) => {
   if ((lectura.data || []).length > 0) return { crear: [], motivo: "ya_tiene_cursos" };
   return { crear: [...grados], motivo: "" };
 };
+
+/** Aviso de la bienvenida a un docente que ya tiene cursos (no se le crea ninguno). */
+export const AVISO_CURSOS_EXISTENTES = "Ya tienes cursos; los nuevos se crean desde Cursos.";
+
+/**
+ * Texto que la bienvenida enseña según la lectura de cursos: el aviso si ya tiene
+ * cursos, y nada en otro caso (el fallo de lectura se avisa al guardar).
+ */
+export const avisoBienvenidaCursos = (lectura) =>
+  cursosParaAutocrear(lectura).motivo === "ya_tiene_cursos" ? AVISO_CURSOS_EXISTENTES : "";

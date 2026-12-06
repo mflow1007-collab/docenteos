@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router-dom'
 import { Loader2 } from 'lucide-react'
 import { doc, getDoc } from 'firebase/firestore'
 import { auth, db, guardarCurso, obtenerCursos } from '../firebase.js'
-import { cursosParaAutocrear } from '../utils/estadoPerfil.js'
+import { avisoBienvenidaCursos, cursosParaAutocrear } from '../utils/estadoPerfil.js'
 import { guardarPerfilInstitucional } from '../services/perfilInstitucionalService.js'
 import './BienvenidaPage.css'
 import { getAreas, getAsignaturas } from '../planning/areaAsignaturaMap.js'
@@ -92,6 +92,7 @@ export default function BienvenidaPage({ onPerfilGuardado }) {
   const [cargando,        setCargando]        = useState(false)
   const [error,           setError]           = useState('')
   const [iniciando,       setIniciando]       = useState(true)
+  const [avisoCursos,     setAvisoCursos]     = useState('')
 
   useEffect(() => {
     const precargar = async () => {
@@ -107,6 +108,16 @@ export default function BienvenidaPage({ onPerfilGuardado }) {
       }
     }
     precargar()
+  }, [user])
+
+  // D2: si el docente ya tiene cursos, la bienvenida no crea ninguno; se lo dice antes de guardar.
+  useEffect(() => {
+    if (!user) return
+    let vigente = true
+    obtenerCursos()
+      .then((lectura) => { if (vigente) setAvisoCursos(avisoBienvenidaCursos(lectura)) })
+      .catch(() => {})
+    return () => { vigente = false }
   }, [user])
 
   // Limpiar ciclos si cambian los niveles que imparte
@@ -201,6 +212,7 @@ export default function BienvenidaPage({ onPerfilGuardado }) {
       // falla, no se guarda nada y se avisa aquí (no se crean cursos a ciegas).
       const lecturaCursos = await obtenerCursos().catch((err) => ({ success: false, error: err }))
       const { crear: gradosACrear, motivo } = cursosParaAutocrear(lecturaCursos, gradosDocente)
+      if (motivo === 'ya_tiene_cursos') setAvisoCursos(avisoBienvenidaCursos(lecturaCursos))
       if (motivo === 'sin_lectura') {
         setError('No se pudieron leer tus cursos. No se guardó nada para no duplicarlos. Revisa la conexión e intenta otra vez.')
         setCargando(false)
@@ -552,6 +564,13 @@ export default function BienvenidaPage({ onPerfilGuardado }) {
               </div>
 
             </div>
+
+            {/* Aviso: ya tiene cursos, no se crea ninguno (D2) */}
+            {avisoCursos && (
+              <div className="bp-aviso" role="status" data-aviso="cursos-existentes">
+                {avisoCursos}
+              </div>
+            )}
 
             {/* Error */}
             {error && (

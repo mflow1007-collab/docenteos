@@ -13,7 +13,7 @@
  */
 import { readFileSync } from "node:fs";
 import {
-  cursosParaAutocrear, destinoDelUsuario, estadoPerfilDesdeDocumento, estadoPerfilDesdeError,
+  AVISO_CURSOS_EXISTENTES, avisoBienvenidaCursos, cursosParaAutocrear, destinoDelUsuario, estadoPerfilDesdeDocumento, estadoPerfilDesdeError,
 } from "../src/utils/estadoPerfil.js";
 
 let pasos = 0, fallos = 0;
@@ -66,6 +66,13 @@ check("bienvenida: si la lectura falló o no fue de la nube, no crea ninguno", (
   }
 });
 
+check("bienvenida: con cursos enseña «Ya tienes cursos; los nuevos se crean desde Cursos»; si no, nada", () => {
+  igual(AVISO_CURSOS_EXISTENTES, "Ya tienes cursos; los nuevos se crean desde Cursos.", "texto");
+  igual(avisoBienvenidaCursos({ success: true, mode: "firebase", data: [{ id: "c1" }] }), AVISO_CURSOS_EXISTENTES, "con cursos");
+  igual(avisoBienvenidaCursos({ success: true, mode: "firebase", data: [] }), "", "sin cursos");
+  igual(avisoBienvenidaCursos({ success: false }), "", "sin lectura");
+});
+
 console.log("\nCódigo (sin jsdom)\n");
 check("AuthContext: el error del onSnapshot pone «error», no «sin_perfil»", () => {
   const t = fuente("context/AuthContext.jsx");
@@ -88,6 +95,7 @@ check("Bienvenida: lee los cursos ANTES de guardar el perfil y crea solo los que
   verdad(lee > 0 && guarda > lee, "la lectura de cursos no va antes de guardar el perfil");
   verdad(/cursosParaAutocrear\(lecturaCursos, gradosDocente\)/.test(t), "no decide con cursosParaAutocrear");
   verdad(/for \(let idx = 0; idx < gradosACrear\.length; idx\+\+\)/.test(t), "crea con gradosDocente en vez de gradosACrear");
+  verdad(/avisoBienvenidaCursos\(lectura\)/.test(t) && /\{avisoCursos && \(/.test(t), "no enseña el aviso de cursos existentes");
 });
 
 console.log(`\nPerfil al entrar: ${pasos} pasos, ${fallos} fallos`);
