@@ -13,7 +13,14 @@ import {
   obtenerRegistroCalificaciones,
   obtenerPlanificacionesDetalladas,
   obtenerRegistroNotas,
+  leerRegistroNotaNube,
+  auth,
+  puedeEscribirLocal,
 } from "../firebase";
+import { conTiempoLimite, quitarPendiente, registrarPendiente } from "../services/pendientesLocales.js";
+import { registrarFuentePendientes } from "../services/pendientesSesion.js";
+import { subirNotaSinPisar } from "../services/subidaPendientes.js";
+import { msDeFecha } from "../utils/conflictoNota.js";
 import { avisosGradoDelCurso } from "../services/planCurso.js";
 import { dosDecimales, evidenciasVigentes, validarPonderacion } from "../services/hiloPedagogico.js";
 import { obtenerAvanceCurricular, obtenerResultadosCurso } from "../services/avanceCurricularService.js";
@@ -45,6 +52,18 @@ import "../RegistroPage.css";
 
 const DIAS = ["L", "M", "I", "J", "V"];
 const ESTADOS_ASISTENCIA = ["", "P", "A", "T", "E"];
+
+// PR b: tras escribir una nota, su base en la nube cambió: hasta leerla de nuevo, no se sabe
+const refrescarBaseNube = (baseRef, nota) => {
+  delete baseRef.current[nota.notaId];
+  leerRegistroNotaNube(nota.cursoId, nota.notaId)
+    .then((d) => { baseRef.current[nota.notaId] = d ? (msDeFecha(d.actualizadoEn) || null) : null; })
+    .catch(() => {});
+};
+
+// Pieza 1/2: cómo se describe una nota por indicador sin subir (aviso y «Cerrar sesión»)
+const describirNotaPendiente = (nota, nombres = {}, nombreCurso = "este curso") =>
+  `Nota por indicador de ${nombres[nota.estudianteId] || "un estudiante"} (${nombreCurso}): ${nota.valorObtenido === "" ? "vacía" : nota.valorObtenido}`;
 
 // Qué va en la casilla RP (Art. 48 Párrafo I, Secundaria). Se escribe la nota
 // final del período tras la recuperación, nunca solo los puntos sueltos.
@@ -394,6 +413,16 @@ function RegistroPage({
   const lecturaRegistroRef = useRef(lecturaRegistro);
   useEffect(() => { lecturaRegistroRef.current = lecturaRegistro; }, [lecturaRegistro]);
   const notasPendientesRef = useRef({});
+  // Pieza 2: hay cambios del docente en el registro que la nube aún no confirmó
+  const registroSucioRef = useRef(false);
+  // PR b: por nota, el actualizadoEn de la nube que se leyó (la BASE). Un reintento solo
+  // escribe si la nube sigue en esa base; si otro la cambió, conflicto (conflictoNota.js).
+  // null = no existía; sin entrada = no se sabe (entonces, ante otro valor, conflicto).
+  const baseNubeRef = useRef({});
+  const versionRegistroRef = useRef(0);
+  // Nombres para describir lo pendiente («Cerrar sesión» y el aviso de la pieza 1)
+  const nombresEstudiantesRef = useRef({});
+  const subidaSesionRef = useRef({ crearPayload: () => ({}), puedeEscribirRegistro: false, nombreCurso: "este curso" });
   const estudiantesModificadosRef = useRef(new Set());
   const [guardando, setGuardando] = useState(false);
   const [mensajeGuardado, setMensajeGuardado] = useState(null);
@@ -558,6 +587,8 @@ function RegistroPage({
   const guardarBorradorLocal = useCallback(() => {
     // Sin lectura «ok» tampoco se guarda borrador: luego podría ganarle a la nube
     if (!cursoId || !cambioDocente || !puedeEscribirRegistro) return;
+    // Pieza 2: después de «Cerrar sesión» (al desmontar) no se escribe nada en local
+    if (!puedeEscribirLocal()) return;
     try {
       localStorage.setItem(draftKey, JSON.stringify(crearPayloadRegistro()));
     } catch {
@@ -637,6 +668,10 @@ function RegistroPage({
       setErrorHilo({ cursoId, motivo: fallidas.length ? `no se pudieron leer: ${fallidas.join(", ")}` : "" });
       const aspectos = (aspectosRes.data || []).sort((a, b) => (Number(a.orden) || 0) - (Number(b.orden) || 0));
       const notas = Object.fromEntries((notasRes.data || []).map((nota) => [nota.notaId || `${nota.estudianteId}_${nota.aspectoId}`, nota]));
+      // Base de cada nota leída de la nube (PR b)
+      baseNubeRef.current = notasRes?.mode === "firebase"
+        ? Object.fromEntries(Object.entries(notas).map(([id, n]) => [id, msDeFecha(n.actualizadoEn) || null]))
+        : {};
       setRegistroAspectos(aspectos);
       setRegistroNotas(notas);
       // El registro anecdótico se muestra aparte (ficha del estudiante)
@@ -692,17 +727,25 @@ function RegistroPage({
     const timer = setTimeout(async () => {
       const lote = Object.values(notasPendientesRef.current);
       notasPendientesRef.current = {};
+      const uid = auth?.currentUser?.uid || "";
       try {
+        // Sin conexión, setDoc no falla: se queda esperando. Con tiempo límite cuenta como fallo (R2, paso 3).
         const { bloqueadas } = await subirNotasIndicador(lote, { lecturaNotas: lecturaNotasHilo, guardar: guardarRegistroNota });
         if (bloqueadas) {
           lote.forEach((nota) => { notasPendientesRef.current[nota.notaId] = nota; });
           setEstadoNotasAspectos("sin_lectura");
           return;
         }
+        lote.forEach((nota) => { quitarPendiente({ uid, tipo: "nota_indicador", id: nota.notaId }); refrescarBaseNube(baseNubeRef, nota); });
         setEstadoNotasAspectos("saved");
       } catch {
         lote.forEach((nota) => {
           notasPendientesRef.current[nota.notaId] = nota;
+          // Pieza 1: queda apuntada con su dueño y se reintenta al entrar o al volver la conexión
+          registrarPendiente({
+            uid, tipo: "nota_indicador", id: nota.notaId, datos: nota, base: baseNubeRef.current[nota.notaId],
+            descripcion: describirNotaPendiente(nota, nombresEstudiantesRef.current, subidaSesionRef.current.nombreCurso),
+          });
         });
         setEstadoNotasAspectos("error");
       }
@@ -715,13 +758,17 @@ function RegistroPage({
     if (!cursoId || !registroCargadoRef.current || !cambioDocente || !puedeEscribirRegistro) return;
 
     const timer = setTimeout(() => {
+      const version = versionRegistroRef.current;
       const payload = crearPayloadRegistro();
       guardarBorradorLocal();
       setEstadoNube({ estado: "guardando" });
       guardarRegistroCalificaciones({ ...payload, desdePagina: true })
-        .then(({ mode }) => setEstadoNube(mode === "firebase"
-          ? { estado: "ok", hora: new Date().toLocaleTimeString("es-DO") }
-          : { estado: "error", mensaje: "sin sesión o sin conexión" }))
+        .then(({ mode }) => {
+          if (mode === "firebase" && version === versionRegistroRef.current) registroSucioRef.current = false;
+          setEstadoNube(mode === "firebase"
+            ? { estado: "ok", hora: new Date().toLocaleTimeString("es-DO") }
+            : { estado: "error", mensaje: "sin sesión o sin conexión" });
+        })
         .catch((error) => {
           // El borrador local ya quedó protegido; el guardado remoto se reintenta con el siguiente cambio.
           // Sin detalle técnico al docente (como en E2): va a la consola.
@@ -729,6 +776,9 @@ function RegistroPage({
           setEstadoNube({ estado: "error", mensaje: "revisa la conexión" });
         });
     }, 700);
+    // Pieza 2: hay un cambio que la nube aún no confirmó (lo sube «Cerrar sesión»)
+    registroSucioRef.current = true;
+    versionRegistroRef.current += 1;
 
     return () => clearTimeout(timer);
   }, [cursoId, registroCargadoRef, cambioDocente, puedeEscribirRegistro, crearPayloadRegistro, guardarBorradorLocal]);
@@ -748,6 +798,69 @@ function RegistroPage({
       document.removeEventListener("visibilitychange", flush);
     };
   }, [cursoId, registroCargadoRef, cambioDocente, guardarBorradorLocal]);
+
+  // ─── Pieza 2: «Cerrar sesión» pide al Registro lo que tiene sin subir ───────
+  useEffect(() => {
+    nombresEstudiantesRef.current = Object.fromEntries(estudiantes.map((est) => [est.id, est.nombre || ""]));
+  }, [estudiantes]);
+  useEffect(() => {
+    subidaSesionRef.current = {
+      crearPayload: crearPayloadRegistro,
+      puedeEscribirRegistro,
+      nombreCurso: curso?.nombre || "este curso",
+    };
+  }, [crearPayloadRegistro, puedeEscribirRegistro, curso?.nombre]);
+  // Solo la llama «Cerrar sesión» (pendientesSesion). registroSucioRef solo es true tras un
+  // cambio del docente (lo marca el autoguardado, que ya exige cambioDocente): abrir no escribe.
+  const subirPendientesDeSesion = useCallback(async () => {
+    const uid = auth?.currentUser?.uid || "";
+    const pendientes = Object.values(notasPendientesRef.current);
+    if (pendientes.length) {
+      const lote = notasPendientesParaGuardar(pendientes, {
+        cursoId, lectura: lecturaRegistroRef.current, lecturaNotas: lecturaNotasHiloRef.current,
+      });
+      if (lote.length < pendientes.length) {
+        throw new Error("no se pudieron leer las notas por indicador: no se suben para no pisar lo que hay en la nube");
+      }
+      // Por el mismo camino que el temporizador (lectura «ok» y tiempo límite), y sin pisar
+      // una nota que la nube tenga más nueva (PR b): esa queda en conflicto y elige el docente.
+      const subirUna = async (nota) => {
+        try {
+          await subirNotaSinPisar(nota, baseNubeRef.current[nota.notaId]);
+          delete notasPendientesRef.current[nota.notaId];
+          quitarPendiente({ uid, tipo: "nota_indicador", id: nota.notaId });
+        } catch (error) {
+          if (error?.code === "conflicto") {
+            registrarPendiente({
+              uid, tipo: "nota_indicador", id: nota.notaId, datos: nota, estado: "conflicto", conflicto: error.conflicto, base: baseNubeRef.current[nota.notaId],
+              descripcion: describirNotaPendiente(nota, nombresEstudiantesRef.current, subidaSesionRef.current.nombreCurso),
+            });
+            delete notasPendientesRef.current[nota.notaId];
+          }
+          throw error;
+        }
+      };
+      const { bloqueadas } = await subirNotasIndicador(lote, { lecturaNotas: lecturaNotasHiloRef.current, guardar: subirUna });
+      if (bloqueadas) throw new Error("no se pudieron leer las notas por indicador: no se suben para no pisar lo que hay en la nube");
+    }
+    if (registroSucioRef.current) {
+      if (!subidaSesionRef.current.puedeEscribirRegistro) {
+        throw new Error("no se pudo leer el registro: no se sube para no pisar lo que hay en la nube");
+      }
+      const r = await conTiempoLimite(guardarRegistroCalificaciones({ ...subidaSesionRef.current.crearPayload(), desdePagina: true }));
+      if (r?.mode !== "firebase") throw new Error("el registro no llegó a la nube");
+      registroSucioRef.current = false;
+    }
+  }, [cursoId]);
+  useEffect(() => {
+    return registrarFuentePendientes(`registro:${cursoId}`, {
+      describir: () => [
+        ...Object.values(notasPendientesRef.current).map((nota) => describirNotaPendiente(nota, nombresEstudiantesRef.current, subidaSesionRef.current.nombreCurso)),
+        ...(registroSucioRef.current ? [`Cambios del Registro de ${subidaSesionRef.current.nombreCurso} que la nube aún no confirmó`] : []),
+      ],
+      subir: subirPendientesDeSesion,
+    });
+  }, [cursoId, subirPendientesDeSesion]);
 
   const codigosComp = useMemo(() => {
     if (registroColumnas.agrupadas) return registroColumnas.columnas.map((col) => col.id);
@@ -1156,6 +1269,7 @@ function RegistroPage({
         evaluacionesInstrumentos,
         desdePagina: true,
       }), 10000, "el registro no se confirmó en la nube a tiempo");
+      if (mode === "firebase") registroSucioRef.current = false;
       guardarBorradorLocal();
       // E2: el resumen del curso (promedios, asistencia) se actualiza siempre,
       // también en modo local, y no depende del expediente.

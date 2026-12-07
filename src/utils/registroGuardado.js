@@ -4,6 +4,8 @@
  * Registro no se guardaba en la nube desde v0.6.0 (resumenEvaluacionesInstrumentos
  * llegaba vacío desde la página). PURO.
  */
+import { conTiempoLimite, TIEMPO_LIMITE_SUBIDA_MS } from "../services/pendientesLocales.js";
+
 
 const esObjetoPlano = (v) => v !== null && typeof v === "object" && Object.getPrototypeOf(v) === Object.prototype;
 
@@ -84,14 +86,17 @@ export const estadoLecturaNotasHilo = ({ cursoId, hiloListo, errorHilo } = {}) =
 export const escrituraNotasIndicadorPermitida = (lecturaNotas) => lecturaNotas === "ok";
 
 /**
- * Sube las notas por indicador editadas (temporizador de 900 ms de Mi Registro).
- * Sin lectura «ok» de las notas del hilo no llama a `guardar` y las devuelve como
- * bloqueadas: la página las deja en pendientes y en pantalla. PURO salvo `guardar`.
+ * Sube las notas por indicador editadas (temporizador de 900 ms de Mi Registro y
+ * «Cerrar sesión»). Sin lectura «ok» de las notas del hilo no llama a `guardar` y las
+ * devuelve como bloqueadas: la página las deja en pendientes y en pantalla.
+ * Pieza 1 del bloqueante: cada guardado lleva tiempo límite. Sin conexión, setDoc no
+ * falla, se queda esperando (R2, paso 3); pasado el límite cuenta como fallo.
+ * PURO salvo `guardar`.
  */
-export const subirNotasIndicador = async (lote = [], { lecturaNotas, guardar } = {}) => {
+export const subirNotasIndicador = async (lote = [], { lecturaNotas, guardar, tiempoLimiteMs = TIEMPO_LIMITE_SUBIDA_MS } = {}) => {
   if (!lote.length) return { escritas: 0, bloqueadas: 0 };
   if (!escrituraNotasIndicadorPermitida(lecturaNotas)) return { escritas: 0, bloqueadas: lote.length };
-  await Promise.all(lote.map((nota) => guardar(nota)));
+  await Promise.all(lote.map((nota) => conTiempoLimite(guardar(nota), tiempoLimiteMs)));
   return { escritas: lote.length, bloqueadas: 0 };
 };
 

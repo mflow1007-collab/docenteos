@@ -10,7 +10,12 @@ import {
   obtenerPreferenciaUsuario,
   obtenerRegistroCalificaciones,
 } from "./firebase";
-import { cerrarSesion } from "./auth";
+import { cerrarSesion, ErrorCierreConPendientes } from "./auth";
+import { decisionesAntesDeSalir } from "./services/pendientesSesion.js";
+import { resumenPendientes, suscribirPendientes } from "./services/pendientesLocales.js";
+import { prepararPendientesAlEntrar, reintentarAlVolverConexion } from "./services/entradaPendientes.js";
+import { resolverConflictoNota } from "./services/subidaPendientes.js";
+import DialogoCierreSesion from "./components/DialogoCierreSesion.jsx";
 import { useAuth } from "./context/AuthContext.jsx";
 import AdminBar from "./components/AdminBar.jsx";
 import SubscriptionBanner from "./components/SubscriptionBanner.jsx";
@@ -152,16 +157,43 @@ function AppInner() {
   const [cerrando,    setCerrando]    = useState(false)
   const [errorCierre, setErrorCierre] = useState('')
 
-  const handleCerrarSesion = async () => {
+  // Pieza 2: «Cerrar sesión» sube lo pendiente antes de salir. Si algo no sube, no se
+  // borra nada, la sesión sigue y se enseña la lista (Reintentar / Salir sin guardar, D4).
+  const [dialogoCierre, setDialogoCierre] = useState(null)
+  const handleCerrarSesion = async ({ decidido = false, omitir = [], sinGuardar = false } = {}) => {
     setErrorCierre('')
+    if (!decidido) {
+      const decisiones = decisionesAntesDeSalir()
+      if (decisiones.length) { setDialogoCierre({ tipo: 'decision', decisiones }); return }
+    }
+    setDialogoCierre({ tipo: 'subiendo', omitir })
     setCerrando(true)
     try {
-      await cerrarSesion()
-    } catch {
-      setErrorCierre('No fue posible cerrar sesión. Intente nuevamente.')
+      await cerrarSesion({ omitir, sinGuardar })
+    } catch (error) {
       setCerrando(false)
+      if (error instanceof ErrorCierreConPendientes) {
+        setDialogoCierre({ tipo: 'fallos', fallos: error.fallos, omitir })
+        return
+      }
+      setDialogoCierre(null)
+      setErrorCierre('No fue posible cerrar sesión. Intente nuevamente.')
     }
   }
+
+  // Pieza 1: aviso persistente de lo que no está en la nube, y reintento al volver la conexión
+  const [pendientesNube, setPendientesNube] = useState(() => resumenPendientes(user?.uid))
+  useEffect(() => {
+    const actualizar = () => setPendientesNube(resumenPendientes(user?.uid))
+    actualizar()
+    return suscribirPendientes(actualizar)
+  }, [user?.uid])
+  useEffect(() => {
+    if (!user?.uid) return undefined
+    const alVolver = () => { reintentarAlVolverConexion(user.uid)?.catch((e) => console.error('[Pendientes] reintento:', e)) }
+    window.addEventListener('online', alVolver)
+    return () => window.removeEventListener('online', alVolver)
+  }, [user?.uid])
 
   useEffect(() => {
     if (!PAGINAS_APP.has(pagina)) {
@@ -440,6 +472,9 @@ function AppInner() {
       try {
         const resultado = await obtenerCursos();
         if (!activo) return;
+        // Pieza 1: con los cursos leídos, clasificar lo viejo (D3) y reintentar lo pendiente
+        prepararPendientesAlEntrar({ uid: user?.uid, lecturaCursos: resultado })
+          .catch((e) => console.error("[Pendientes] al entrar:", e));
         if (resultado.success && resultado.data.length > 0) {
           const base = resultado.data.map((c, i) => enriquecerCursoInicial(c, i));
           const conGrupo = await sincronizarCursosConGruposAcademicos(base, { onErrorNube: setErrorCarga });
@@ -457,7 +492,7 @@ function AppInner() {
     };
     cargar();
     return () => { activo = false; };
-  }, [sincronizarCursosConRegistros]);
+  }, [sincronizarCursosConRegistros, user?.uid]);
 
   // Cache local de cursos (solo después de cargar de Firestore para no sobrescribir)
   useEffect(() => {
@@ -740,6 +775,12 @@ function AppInner() {
           {errorCierre && (
             <p className="sidebar-logout-error" role="alert">{errorCierre}</p>
           )}
+          <DialogoCierreSesion
+            dialogo={dialogoCierre}
+            onCerrar={() => setDialogoCierre(null)}
+            onSalir={handleCerrarSesion}
+            onConfirmarSinGuardar={(fallos) => setDialogoCierre({ tipo: 'confirmar', fallos })}
+          />
         </div>
       </aside>
 
@@ -791,6 +832,36 @@ function AppInner() {
         </header>
 
         <SubscriptionBanner />
+        {pendientesNube.total > 0 && (
+          <div className="app-error-banner" role="status">
+            <span>
+              ⚠️ {[
+                pendientesNube.evidencias ? `${pendientesNube.evidencias} evidencia${pendientesNube.evidencias === 1 ? "" : "s"}` : "",
+                pendientesNube.notas ? `${pendientesNube.notas} nota${pendientesNube.notas === 1 ? "" : "s"}` : "",
+                pendientesNube.total - pendientesNube.evidencias - pendientesNube.notas > 0 ? `${pendientesNube.total - pendientesNube.evidencias - pendientesNube.notas} dato(s) más` : "",
+              ].filter(Boolean).join(" y ")} no {pendientesNube.total === 1 ? "está" : "están"} en la nube; se reintentará al volver la conexión. No cierres sesión sin conexión.
+              <details>
+                <summary>Ver cuáles</summary>
+                <ul>{pendientesNube.lista.map((d, i) => <li key={i}>{d}</li>)}</ul>
+              </details>
+              {/* PR b: la nube tiene una nota más nueva que la de este equipo: elige el docente */}
+              {pendientesNube.conflictos.map((p) => (
+                <div key={p.clave} className="app-conflicto-nota" data-conflicto={p.id} style={{ marginTop: 8 }}>
+                  <strong>{p.descripcion}</strong>
+                  <div>La nube tiene <b>{String(p.conflicto?.nube?.valorObtenido ?? "") || "vacía"}</b>, cambiada después de tu edición; este equipo tiene <b>{String(p.conflicto?.local?.valorObtenido ?? "") || "vacía"}</b>. ¿Cuál se queda?</div>
+                  <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 4 }}>
+                    <button type="button" onClick={() => resolverConflictoNota(p, "nube").catch((e) => setErrorCarga(`No se pudo resolver: ${e.message}`))}>
+                      Quedarme con la de la nube ({String(p.conflicto?.nube?.valorObtenido ?? "") || "vacía"})
+                    </button>
+                    <button type="button" onClick={() => resolverConflictoNota(p, "local").catch((e) => setErrorCarga(`No se pudo guardar la tuya: ${e.message}`))}>
+                      Usar la de este equipo ({String(p.conflicto?.local?.valorObtenido ?? "") || "vacía"})
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </span>
+          </div>
+        )}
         {errorCarga && (
           <div className="app-error-banner" role="alert">
             <span>⚠️ {errorCarga}</span>

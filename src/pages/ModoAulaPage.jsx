@@ -9,7 +9,9 @@
  */
 
 import { useState, useEffect, useRef, useCallback, useMemo } from 'react'
-import { auth } from '../firebase.js'
+import { auth, puedeEscribirLocal } from '../firebase.js'
+import { conTiempoLimite, descripcionEvidencia, registrarPendiente } from '../services/pendientesLocales.js'
+import { registrarFuentePendientes } from '../services/pendientesSesion.js'
 import { pieDeVersion } from '../utils/buildInfo.js'
 import { cursoIdDePlan, planesParaCopiar, resolverCursoDelAula } from '../services/planCurso.js'
 import CopiarPlanSeccion from '../components/CopiarPlanSeccion.jsx'
@@ -509,7 +511,13 @@ function leerProgresoLocal(planId, diaNum) {
   catch { return null }
 }
 
+// PR b: id fijo de la sesión de una clase (se reutiliza en cada reintento hasta guardarla)
+function nuevoIdSesionAula(uid, planId, diaNum) {
+  return `aula-${uid || 'local'}-${planId}-${diaNum}-${Date.now()}`
+}
+
 function guardarProgresoLocal(planId, diaNum, data) {
+  if (!puedeEscribirLocal()) return // pieza 2: nada en local después de «Cerrar sesión»
   try { localStorage.setItem(`docenteos_modo_aula_${planId}_${diaNum}`, JSON.stringify({ ...data, ts: Date.now() })) }
   catch {}
 }
@@ -520,6 +528,7 @@ function leerEvidenciasLocal(planId, diaNum) {
 }
 
 function guardarEvidenciasLocal(planId, diaNum, arr) {
+  if (!puedeEscribirLocal()) return // pieza 2: nada en local después de «Cerrar sesión»
   try { localStorage.setItem(`docenteos_evidencias_${planId}_${diaNum}`, JSON.stringify(arr)) }
   catch {}
 }
@@ -926,6 +935,7 @@ export default function ModoAulaPage({ cursos = [], cursoActivo = null, onIrA, o
   const [finOk,        setFinOk]        = useState(false)
   const [errorFin,     setErrorFin]     = useState('')
   const sesionGuardadaRef = useRef('')
+  const idSesionRef = useRef({ clave: '', id: '' })
   const [guardandoRecursos, setGuardandoRecursos] = useState(false)
   const [errorRecursos, setErrorRecursos] = useState('')
   const [guiaEstado, setGuiaEstado] = useState(null) // null | {cargando, texto} | {error}
@@ -1190,7 +1200,8 @@ export default function ModoAulaPage({ cursos = [], cursoActivo = null, onIrA, o
       indicadoresRelacionados: diaActivo?.criteriosExito || [],
     }
     try {
-      const guardada = await crearEvidencia(ev)
+      // Sin conexión, la escritura no falla: se queda esperando (R2, paso 3). Con tiempo límite cuenta como fallo.
+      const guardada = await conTiempoLimite(crearEvidencia(ev))
       const arr = [guardada || ev, ...evidencias]
       setEvidencias(arr)
       guardarEvidenciasLocal(planActivo.id, diaActivo.diaNum, arr)
@@ -1203,10 +1214,12 @@ export default function ModoAulaPage({ cursos = [], cursoActivo = null, onIrA, o
       const arr = [{ ...ev, pendienteSync: true }, ...evidencias]
       setEvidencias(arr)
       guardarEvidenciasLocal(planActivo.id, diaActivo.diaNum, arr)
+      // Pieza 1: queda apuntada con su dueño; se reintenta al entrar y al volver la conexión
+      registrarPendiente({ uid: auth?.currentUser?.uid || '', tipo: 'evidencia', id: ev.id, datos: ev, descripcion: descripcionEvidencia(ev) })
       setInputEvidencia('')
       setBusquedaEstudianteEv('')
       setEstudianteEv(null)
-      setErrorEv('La evidencia quedó guardada localmente, pero no pude sincronizarla con Firestore todavía.')
+      setErrorEv('La evidencia quedó en este equipo, pero todavía no llegó a la nube. Se reintentará sola; no cierres sesión sin conexión.')
     } finally {
       setGuardandoEv(false)
     }
@@ -1233,6 +1246,11 @@ export default function ModoAulaPage({ cursos = [], cursoActivo = null, onIrA, o
     })
     const claseCapa = claseCapaDelDia(planActivo, diaActivo)
     const claveSesion = `${planActivo?.id}-${diaActivo?.diaNum}`
+    // PR b: un id fijo por clase mientras no se guarde. Si un intento se queda esperando
+    // (sin conexión) y se reintenta, los dos escriben el MISMO documento: una sola sesión.
+    if (idSesionRef.current.clave !== claveSesion) {
+      idSesionRef.current = { clave: claveSesion, id: nuevoIdSesionAula(auth?.currentUser?.uid, planActivo?.id, diaActivo?.diaNum) }
+    }
     // Si ya se guardó y solo faltó marcarla, reintentar no duplica la sesión
     const sesion = sesionGuardadaRef.current === claveSesion ? { success: true } : await guardarSesionAula({
       cursoId: cursoParaAula?.id, claseId: claseCapa?.claseId,
@@ -1249,11 +1267,11 @@ export default function ModoAulaPage({ cursos = [], cursoActivo = null, onIrA, o
         estudianteNombre: e.estudianteNombre || '',
       })),
       estadoClase: 'finalizada',
-    }).catch(() => ({ success: false }))
+    }, { id: idSesionRef.current.id }).catch(() => ({ success: false }))
     if (!sesion?.success) {
       setErrorFin('No se pudo guardar la clase. Revisa la conexión y vuelve a finalizarla.')
       setGuardandoFin(false)
-      return
+      return false
     }
     sesionGuardadaRef.current = claveSesion
     // La clase queda dada en el curso: si se adelantó, no vuelve a salir en su fecha
@@ -1266,16 +1284,19 @@ export default function ModoAulaPage({ cursos = [], cursoActivo = null, onIrA, o
         console.error('[ModoAula] La clase no quedó marcada como dada:', error)
         setErrorFin('La clase se guardó, pero no quedó marcada como dada. Vuelve a pulsar Finalizar.')
         setGuardandoFin(false)
-        return
+        return false
       }
     }
     sesionGuardadaRef.current = ''
+    idSesionRef.current = { clave: '', id: '' }
     persistir({ estadoClase: 'finalizada' })
     setEstadoClase('finalizada')
     setTimerOn(false)
     setGuardandoFin(false)
     setFinOk(true)
+    return true
   }
+
 
   // ─── La clase de hoy figura como dada, pero no se dio: quitar la marca y reabrir
   const desmarcarClaseSaltada = async () => {
@@ -1300,6 +1321,29 @@ export default function ModoAulaPage({ cursos = [], cursoActivo = null, onIrA, o
     () => resolverCursoDelAula({ plan: planActivo, cursos, cursoActivo }),
     [cursos, cursoActivo, planActivo]
   )
+
+  // ─── Pieza 2: «Cerrar sesión» con una clase en curso pregunta antes de salir ──
+  const finalizarRef = useRef(null)
+  const claseEnCursoRef = useRef(null)
+  useEffect(() => {
+    finalizarRef.current = finalizarClase
+    claseEnCursoRef.current = estadoClase === 'iniciada' && planActivo?.id
+      ? (diaActivo?.titulo || claseNorm?.tituloUnidad || 'la clase de hoy')
+      : null
+  })
+  useEffect(() => registrarFuentePendientes('modo-aula', {
+    describir: () => (claseEnCursoRef.current ? [`Clase en curso «${claseEnCursoRef.current}»: observaciones y actividades sin guardar`] : []),
+    decision: () => (claseEnCursoRef.current ? {
+      titulo: 'Tienes una clase en curso',
+      texto: `«${claseEnCursoRef.current}» no está finalizada. Si sales sin finalizarla, se pierden sus observaciones y actividades.`,
+      subir: 'Finalizar la clase y salir',
+      omitir: 'Salir sin guardar la clase',
+    } : null),
+    subir: async () => {
+      const ok = await finalizarRef.current?.()
+      if (!ok) throw new Error('no se pudo guardar la clase')
+    },
+  }), [])
   const planesOtraSeccion = useMemo(() => {
     const propio = planes.some((p) => cursoActivo?.id && cursoIdDePlan(p) === String(cursoActivo.id))
     return propio ? [] : planesParaCopiar(planes, cursoActivo)
