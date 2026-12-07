@@ -73,7 +73,8 @@ await paso("«En riesgo»: un estudiante sin nota no entra (detalle del curso y 
   assert.match(leer("components/DetalleCurso.jsx"), /const conteosGrado = contarPorTramo\(estudiantesDetalle\);/);
   assert.match(leer("utils/cursoUtils.js"), /const resumenGrado = contarPorTramo\(estudiantesDetalle\);/);
   // Reportes: los filtros de «en riesgo» tratan «sin nota» como 100 (no entra) y los de destacados como 0 (no entra)
-  const r = leer("pages/ReportesPage.jsx");
+  // (la petición a la IA vive desde 2026-12-07 en utils/reportesIA.js, con seudónimos: se cuentan los dos)
+  const r = leer("pages/ReportesPage.jsx") + leer("utils/reportesIA.js");
   assert.equal((r.match(/promedio \?\? 100\) < 70/g) || []).length, 3);
   assert.doesNotMatch(r, /promedio \?\? 0\) < /);
 });

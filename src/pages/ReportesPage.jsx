@@ -3,6 +3,9 @@ import { AIService } from "../services/ai/AIService.js";
 import { conFundamento } from "../services/fundamentoDoctrinalService.js";
 import "./ReportesPage.css";
 import { mostrarPromedio, promedioGlobal, textoSobreCursos, tienePromedio } from "../utils/promediosCurso.js";
+import { construirPeticionReportes } from "../utils/reportesIA.js";
+import { reponerNombres } from "../utils/seudonimosIA.js";
+import AvisoSeudonimos from "../components/AvisoSeudonimos.jsx";
 
 function barWidth(valor, max) {
   if (!max || !valor) return "0%";
@@ -73,22 +76,6 @@ export default function ReportesPage({
     [cursosFiltrados]
   );
 
-  const resumenCursos = useMemo(() => (
-    cursosFiltrados.map((curso) => {
-      const estudiantes = curso.estudiantesDetalle ?? [];
-      const enRiesgo = estudiantes.filter((est) => (est.promedio ?? 100) < 70);
-      const destacados = estudiantes.filter((est) => (est.promedio ?? 0) >= 90);
-      return [
-        `Curso: ${curso.nombre}`,
-        `Área: ${curso.area || "General"}`,
-        `Promedio: ${curso.promedio ?? "sin datos"}`,
-        `Estudiantes: ${curso.estudiantes ?? estudiantes.length ?? 0}`,
-        `En riesgo: ${enRiesgo.map((est) => `${est.nombre} (${est.promedio ?? "s/n"})`).join(", ") || "ninguno"}`,
-        `Destacados: ${destacados.map((est) => `${est.nombre} (${est.promedio ?? "s/n"})`).join(", ") || "ninguno"}`,
-      ].join("\n");
-    }).join("\n\n")
-  ), [cursosFiltrados]);
-
   const generarReporteIA = async (accion = reporteAccion, solicitud = reportePrompt) => {
     if (!solicitud?.trim()) return;
     setReporteTexto("");
@@ -103,20 +90,20 @@ export default function ReportesPage({
       "Eres DocenteOS AI PRO. Redactas reportes pedagógicos claros, accionables y respetuosos para docentes dominicanos. Usa solo los datos proporcionados y distingue datos reales de recomendaciones.",
       cursosFiltrados?.[0]?.nivel || cursosFiltrados?.[0]?.grado || ""
     );
+    // Aviso de privacidad: ningún nombre de estudiante sale hacia la IA. Van como
+    // «Estudiante N» y los nombres se reponen aquí, sobre el texto acumulado (un trozo
+    // del streaming puede cortar «Estudiante 1|2»).
+    const { prompt, seudonimos } = construirPeticionReportes({ cursos: cursosFiltrados, accion, solicitud });
+    let recibido = "";
     await AIService.generate({
       module: "reportes",
       system: systemReportes,
-      prompt: [
-        `Acción solicitada: ${accion?.titulo || "Reporte pedagógico"}`,
-        `Solicitud del docente: ${solicitud}`,
-        "",
-        "Datos reales disponibles:",
-        resumenCursos || "No hay datos de cursos filtrados.",
-        "",
-        "Entrega un borrador editable con: título, contexto, hallazgos, acciones recomendadas y próximos pasos.",
-      ].join("\n"),
+      prompt,
       maxTokens: 1800,
-      onChunk: (chunk) => setReporteTexto((prev) => prev + chunk),
+      onChunk: (chunk) => {
+        recibido += chunk;
+        setReporteTexto(reponerNombres(recibido, seudonimos));
+      },
       onFinish: () => setReporteGenerando(false),
       onError: (err) => {
         setReporteError(err);
@@ -212,6 +199,7 @@ export default function ReportesPage({
               >
                 {reporteGenerando ? "Generando..." : "Regenerar"}
               </button>
+              <AvisoSeudonimos />
               <button
                 type="button"
                 className="rep-ia-btn secondary"

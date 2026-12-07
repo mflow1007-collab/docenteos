@@ -21,6 +21,8 @@ import { conTiempoLimite, quitarPendiente, registrarPendiente } from "../service
 import { registrarFuentePendientes } from "../services/pendientesSesion.js";
 import { subirNotaSinPisar } from "../services/subidaPendientes.js";
 import { msDeFecha } from "../utils/conflictoNota.js";
+import { reponerNombres } from "../utils/seudonimosIA.js";
+import AvisoSeudonimos from "../components/AvisoSeudonimos.jsx";
 import { avisosGradoDelCurso } from "../services/planCurso.js";
 import { dosDecimales, evidenciasVigentes, validarPonderacion } from "../services/hiloPedagogico.js";
 import { obtenerAvanceCurricular, obtenerResultadosCurso } from "../services/avanceCurricularService.js";
@@ -1201,6 +1203,7 @@ function RegistroPage({
           .filter(Boolean);
 
         return {
+          id: est.id,
           nombre: est.nombre,
           cf: r.cf,
           situacion: r.situacion,
@@ -1212,6 +1215,7 @@ function RegistroPage({
       .filter((e) => e !== null && e.cf < MINIMO_APROBATORIO);
 
     const ctx = await buildAIContext("sugerir_apoyo", {
+      estudiantesCurso: estudiantes.map((e) => ({ id: e.id, nombre: e.nombre })),
       area,
       grado: `${grado} ${seccion}`.trim(),
       docente,
@@ -1221,6 +1225,7 @@ function RegistroPage({
       codigosCompetencias: codigosComp,
     });
 
+    let recibidoIa = "";
     AIService.generate({
       module: "registro-apoyo",
       prompt: ctx.prompt,
@@ -1228,7 +1233,9 @@ function RegistroPage({
       maxTokens: ctx.recommendedMaxTokens,
       _contextMeta: ctx.meta,
       onChunk: (chunk) => {
-        setIaTexto((prev) => prev + chunk);
+        // Aviso de privacidad: la IA recibió seudónimos; los nombres se reponen aquí
+        recibidoIa += chunk;
+        setIaTexto(reponerNombres(recibidoIa, ctx.seudonimos));
         setTimeout(() => iaRef.current?.scrollTo({ top: iaRef.current.scrollHeight, behavior: "smooth" }), 50);
       },
       onFinish: () => {
@@ -1824,6 +1831,7 @@ function RegistroPage({
             >
               {iaGenerando ? "⏳ Analizando..." : "🤖 Sugerir apoyo (IA)"}
             </button>
+            <AvisoSeudonimos />
             {(iaTexto || iaError) && !iaGenerando && (
               <button
                 type="button"

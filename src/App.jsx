@@ -1011,6 +1011,9 @@ function AppInner() {
           {pagina === "detalle-estudiante" && estudianteDetalle && (
             <EstudianteDetallePage
               estudiante={estudianteDetalle}
+              companeros={(cursos.find((c) => String(c.id) === String(estudianteDetalle.cursoId))?.estudiantesDetalle || [])
+                .filter((e) => String(e.id) !== String(estudianteDetalle.id))
+                .map((e) => ({ id: e.id, nombre: e.nombre }))}
               onVolver={volverAEstudiantes}
               initialTab={detalleEstudianteTab}
               onTabChange={setDetalleEstudianteTab}

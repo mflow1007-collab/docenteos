@@ -10,6 +10,8 @@ import { clasesDelDia, nombreHora, proximaClase } from "../utils/horarioSemanal.
 import { fechaLocalISO } from "../services/hiloPedagogico.js";
 import HorarioSemanal from "./HorarioSemanal.jsx";
 import { contarPorTramo, mostrarPromedio, tienePromedio } from "../utils/promediosCurso.js";
+import { reponerNombres } from "../utils/seudonimosIA.js";
+import AvisoSeudonimos from "./AvisoSeudonimos.jsx";
 
 function DetalleCurso({ curso, cursos = [], onGuardarHorarios, onVolver, onEditarCurso, onActualizarCurso, onEliminarCurso, initialTab = "Resumen", onIrA = () => {} }) {
   const claveDiaHorario = `docenteos_detalle_dia_horario_${curso?.id || "curso-fallback"}`;
@@ -91,7 +93,9 @@ function DetalleCurso({ curso, cursos = [], onGuardarHorarios, onVolver, onEdita
       ctx = await buildAIContext("sugerir_apoyo", {
         area:                data.area  || "",
         grado:               data.nivel || "Secundaria",
+        estudiantesCurso: (data.estudiantesDetalle || []).map((e) => ({ id: e.id, nombre: e.nombre })),
         estudiantesEnRiesgo: (data.enRiesgo || []).map((e) => ({
+          id:     e.id,
           nombre: e.nombre,
           cf:     e.promedio ?? null, // sin notas: «sin calificaciones registradas», no 0
         })),
@@ -103,13 +107,16 @@ function DetalleCurso({ curso, cursos = [], onGuardarHorarios, onVolver, onEdita
       return;
     }
 
+    let recibidoIa = "";
     AIService.generate({
       module:    "registro-apoyo",
       prompt:    ctx.prompt,
       system:    ctx.system,
       maxTokens: ctx.recommendedMaxTokens,
       onChunk: (chunk) => {
-        setIaApoyoTexto((prev) => prev + chunk);
+        // Aviso de privacidad: la IA recibió seudónimos; los nombres se reponen aquí
+        recibidoIa += chunk;
+        setIaApoyoTexto(reponerNombres(recibidoIa, ctx.seudonimos));
         setTimeout(() => iaApoyoRef.current?.scrollTo({ top: iaApoyoRef.current.scrollHeight, behavior: "smooth" }), 50);
       },
       onFinish: () => {
@@ -467,6 +474,7 @@ function DetalleCurso({ curso, cursos = [], onGuardarHorarios, onVolver, onEdita
               >
                 {iaApoyoGenerando ? "⏳ Analizando..." : "🤖 Sugerir apoyo"}
               </button>
+              <AvisoSeudonimos />
               {(iaApoyoTexto || iaApoyoError) && !iaApoyoGenerando && (
                 <button
                   type="button"

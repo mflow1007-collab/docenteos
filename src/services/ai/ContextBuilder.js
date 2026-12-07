@@ -18,6 +18,7 @@
 import { getAuth } from "firebase/auth";
 import { resolveForAction } from "./knowledge/KnowledgeEngine.js";
 import { getFundamentoDoctrinal } from "../fundamentoDoctrinalService.js";
+import { crearSeudonimos, limpiarTextoParaIA, ocultarDatosContacto } from "../../utils/seudonimosIA.js";
 
 // ─── Estimación de tokens ─────────────────────────────────────────────────────
 // El español usa ~3.8 caracteres por token (vs ~4 en inglés).
@@ -304,15 +305,24 @@ const BUILDERS = {
   // ── 5. sugerir_apoyo ───────────────────────────────────────────────────────
   // Solo estudiantes en riesgo + estadísticas básicas del grupo.
   // NO incluye: estudiantes aprobados, datos de asistencia completos, notas por período.
+  // Aviso de privacidad de la beta: los estudiantes van con seudónimo («Estudiante N»),
+  // sin teléfonos, cédulas ni correos. La página repone los nombres con ctx.seudonimos.
   sugerir_apoyo(data) {
     const {
       area, grado, docente,
       estudiantesEnRiesgo = [],
+      estudiantesCurso = [],   // toda la lista: para quitar también los nombres de compañeros
       promedioGrupo, asistenciaGeneral,
       codigosCompetencias,
     } = data;
 
-    const estudiantesTexto = estudiantesEnRiesgo.slice(0, 20).map(lineaEstudianteEnRiesgo).join("\n");
+    const enviados = estudiantesEnRiesgo.slice(0, 20);
+    const seudonimos = crearSeudonimos([...enviados, ...estudiantesCurso]);
+    const estudiantesTexto = enviados.map((e) => lineaEstudianteEnRiesgo({
+      ...e,
+      nombre: seudonimos.seudonimoDe(e),
+      observacion: e.observacion ? limpiarTextoParaIA(e.observacion, seudonimos) : e.observacion,
+    })).join("\n");
 
     const prompt = compact(
       "Genera un diagnóstico pedagógico y plan de apoyo para los estudiantes en riesgo.",
@@ -325,7 +335,7 @@ const BUILDERS = {
       field("Asistencia general", asistenciaGeneral ? `${asistenciaGeneral}%` : null),
       codigosCompetencias?.length ? field("Competencias del área", codigosCompetencias.join(", "), 150) : "",
       "",
-      `ESTUDIANTES EN RIESGO (CF < 70) — ${estudiantesEnRiesgo.length} estudiante(s):`,
+      `ESTUDIANTES EN RIESGO (CF < 70) — ${estudiantesEnRiesgo.length} estudiante(s). Cada uno va con un seudónimo («Estudiante N»): úsalo tal cual en el informe.`,
       estudiantesTexto || "Sin datos de riesgo registrados.",
       "",
       "Genera el informe con EXACTAMENTE estas secciones (Markdown ##):",
@@ -338,7 +348,7 @@ const BUILDERS = {
       "## 7. Evidencias e instrumentos sugeridos",
     );
 
-    return { prompt, system: SYSTEMS.apoyo };
+    return { prompt: ocultarDatosContacto(prompt), system: SYSTEMS.apoyo, seudonimos };
   },
 
   // ── 6. chat_docente ─────────────────────────────────────────────────────────
@@ -453,7 +463,7 @@ export async function buildAIContext(action, data = {}) {
     // KnowledgeEngine no disponible — continuar sin contexto
   }
 
-  const { prompt: basePrompt, system: systemBase } = builder(data);
+  const { prompt: basePrompt, system: systemBase, seudonimos = null } = builder(data);
 
   // B3 — FUNDAMENTO DOCTRINAL por nivel antepuesto al SYSTEM del rol (no al
   // prompt): cada mente aplica la doctrina desde su función. Cacheado 5 min,
@@ -494,6 +504,8 @@ export async function buildAIContext(action, data = {}) {
     recommendedMaxTokens: MAX_TOKENS[action] ?? 2000,
     action,
     meta,
+    // sugerir_apoyo: para reponer los nombres en la respuesta (reponerNombres)
+    seudonimos,
   };
 }
 
@@ -501,6 +513,9 @@ export async function buildAIContext(action, data = {}) {
  * Retorna las acciones disponibles con su maxTokens recomendado.
  * Útil para validación y documentación.
  */
+/** Solo para los tests: el prompt de «sugerir apoyo» sin Firebase ni Knowledge Engine. */
+export const promptSugerirApoyo = (data) => BUILDERS.sugerir_apoyo(data);
+
 export const CONTEXT_ACTIONS = Object.fromEntries(
   Object.keys(BUILDERS).map((action) => [action, { maxTokens: MAX_TOKENS[action] }])
 );
