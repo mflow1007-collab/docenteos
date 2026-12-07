@@ -5,6 +5,7 @@ import { guardarNuevosConAviso } from "../utils/guardarNuevosConAviso.js";
 import { guardarEstudianteEnSubcoleccion } from "../services/estudiantesService.js";
 import { construirGrupoAcademicoId } from "../services/gruposAcademicosService.js";
 import LectorFotoLista from "./LectorFotoLista.jsx";
+import { LECTURA_FOTO_LISTA } from "../config/funcionesBeta.js";
 import { normalizarHorarioCurso, crearHorarioPorJornada } from "../utils/horarioCurso.js";
 import { proximaClase } from "../utils/horarioSemanal.js";
 import HorarioSemanal from "./HorarioSemanal.jsx";
@@ -431,12 +432,17 @@ function Cursos({ cursos, onGuardarHorarios, onVerCurso, onCrearCurso, onActuali
                     {formCurso.grado} {formCurso.seccion} ya tiene una lista de {cursoConLista.estudiantesDetalle.length} estudiantes en {cursoConLista.area}. Este curso la recibirá al guardarse.
                   </p>
                 ) : (
-                  <>
+                  LECTURA_FOTO_LISTA ? (<>
                     <LectorFotoLista nombres={nombresFoto} onNombres={setNombresFoto} error={fotoError} onError={setFotoError} onEstado={setFotoEstado} />
                     {fotoEstado === "foto" && (
                       <p style={{ margin: 0, fontSize: 12, color: "#92400e" }}>La foto todavía no se ha analizado: si guardas ahora, el curso quedará sin lista.</p>
                     )}
-                  </>
+                  </>) : (
+                    // Beta: leer fotos de listas manda nombres a la IA; apagado (funcionesBeta.js)
+                    <p style={{ margin: 0, fontSize: 13, color: "#475569" }}>
+                      Guarda el curso y añade la lista después en Estudiantes › «Agregar estudiante» › «Pegar lista».
+                    </p>
+                  )
                 )}
               </div>
             )}

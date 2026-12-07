@@ -13,6 +13,7 @@ import { guardarNuevosConAviso } from "../utils/guardarNuevosConAviso.js";
 const conPct = (v) => (v === null || v === undefined || v === "" ? "—" : `${v}%`);
 const oGuion = (v) => (v === null || v === undefined || v === "" ? "—" : v);
 import LectorFotoLista from "../components/LectorFotoLista.jsx";
+import { LECTURA_FOTO_LISTA } from "../config/funcionesBeta.js";
 import { guardarEstadoDetalleEstudiante, obtenerEstadoDetalleEstudiante } from "../firebase.js";
 
 function capitalizarNombre(str) {
@@ -997,9 +998,12 @@ function EstudiantesPage({
               <button type="button" className={`ma-tab ${modoLista ? "active" : "inactive"}`} onClick={() => { setModoFoto(false); setModoLista(true); }}>
                 <span>📋</span> Pegar lista
               </button>
-              <button type="button" className={`ma-tab ${modoFoto ? "active" : "inactive"}`} onClick={() => { setModoFoto(true); setModoLista(false); setFotoError(null); }}>
-                <span>📷</span> Foto con IA
-              </button>
+              {/* Beta: leer fotos de listas manda nombres a la IA; apagado (funcionesBeta.js) */}
+              {LECTURA_FOTO_LISTA && (
+                <button type="button" className={`ma-tab ${modoFoto ? "active" : "inactive"}`} onClick={() => { setModoFoto(true); setModoLista(false); setFotoError(null); }}>
+                  <span>📷</span> Foto con IA
+                </button>
+              )}
             </div>
 
             {/* Body */}
@@ -1109,7 +1113,7 @@ function EstudiantesPage({
                     </select>
                     {!cursos.length && <small style={{ color: "#92400e" }}>Crea primero un curso para guardar ahí la lista.</small>}
                   </div>
-                  <LectorFotoLista nombres={nombresEditados} onNombres={setNombresEditados} error={fotoError} onError={setFotoError} />
+                  {LECTURA_FOTO_LISTA && <LectorFotoLista nombres={nombresEditados} onNombres={setNombresEditados} error={fotoError} onError={setFotoError} />}
                 </div>
               )}
             </div>

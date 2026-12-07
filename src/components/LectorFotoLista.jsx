@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { AIService } from "../services/ai/AIService.js";
+import { LECTURA_FOTO_LISTA } from "../config/funcionesBeta.js";
 import { IMAGEN_IA_MIME, prepararImagenParaIA } from "../utils/imagenParaIA.js";
 
 /**
@@ -55,6 +56,8 @@ export default function LectorFotoLista({ nombres, onNombres, error, onError, on
 
   const analizar = () => {
     if (!preview) return;
+    // Beta: la foto de una lista lleva nombres de estudiantes; no se manda a la IA
+    if (!LECTURA_FOTO_LISTA) { onError("La lectura de fotos con IA está desactivada durante la beta. Pega la lista como texto."); return; }
     const turno = ++turnoRef.current;
     const vigente = () => turno === turnoRef.current;
     setAnalizando(true);
