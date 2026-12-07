@@ -11,7 +11,9 @@
  */
 import { readFileSync } from "node:fs";
 import { construirPeticionReportes } from "../src/utils/reportesIA.js";
-import { contieneNombre, crearSeudonimos, ocultarNombresEnTexto, reponerNombres } from "../src/utils/seudonimosIA.js";
+import { DATO_OMITIDO, contieneNombre, crearSeudonimos, limpiarTextoParaIA, ocultarDatosContacto, ocultarNombresEnTexto, reponerNombres } from "../src/utils/seudonimosIA.js";
+import { construirPeticionInformeFamilia } from "../src/utils/informeFamiliaIA.js";
+import { promptSugerirApoyo } from "../src/services/ai/ContextBuilder.js";
 import { LECTURA_FOTO_LISTA } from "../src/config/funcionesBeta.js";
 
 let pasos = 0, fallos = 0;
@@ -101,6 +103,101 @@ check("la página de Reportes manda la petición con seudónimos y repone sobre 
   assert(/recibido \+= chunk;\s*\n\s*setReporteTexto\(reponerNombres\(recibido, seudonimos\)\)/.test(t), "no repone sobre el acumulado");
   const generar = t.slice(t.indexOf("const generarReporteIA = async"), t.indexOf("const guardarReporteActual"));
   assert(generar.length > 100 && !/\.nombre\b/.test(generar.replace(/curso\.nombre/g, "")), "la función que llama a la IA usa nombres");
+});
+
+console.log("\nTeléfonos, cédulas y correos\n");
+
+check("se cambian por «[dato omitido]»: teléfonos (con y sin código), cédulas (con y sin guiones) y correos", () => {
+  for (const t of ["809-555-1234", "(829) 555 1234", "+1 849.555.1234", "8095551234", "555-1234", "001-1234567-8", "00112345678", "ana.perez@gmail.com", "tutor_1@centro.edu.do"]) {
+    assert(ocultarDatosContacto(`x ${t} y`) === `x ${DATO_OMITIDO} y`, `${t} → ${ocultarDatosContacto(`x ${t} y`)}`);
+  }
+});
+check("no toca notas, porcentajes, fechas ni grados", () => {
+  const t = "Nota 85, asistencia 92%, el 2026-12-07, 2do A, C.F. 61,5, matrícula 2026-0012, 3 de 4";
+  assert(ocultarDatosContacto(t) === t, ocultarDatosContacto(t));
+});
+
+console.log("\nLas 5 rutas: ni nombres de la lista ni datos de contacto, tampoco en el texto libre\n");
+
+// Lo que nunca debe salir: los nombres (y cada nombre de pila o apellido) y los datos de contacto.
+const LIBRE = "Llamar a la madre de Andrea al 809-555-1234 o (829) 555 1234, cédula 001-1234567-8, correo madre.andrea@gmail.com; se sienta con josé y con MARÍA núñez. Tel. 555-1234, 00112345678.";
+const sinDatos = (prompt, ruta) => {
+  assert(!contieneNombre(prompt, NOMBRES), `${ruta}: sale un nombre completo:\n${prompt}`);
+  for (const palabra of ["andrea", "perez", "pérez", "gomez", "gómez", "jose", "josé", "ramirez", "ramírez", "maria", "maría", "nunez", "núñez", "carla", "pedro", "luis", "andres", "andrés", "peña"]) {
+    assert(!new RegExp(`(^|[^\\p{L}])${palabra}([^\\p{L}]|$)`, "iu").test(prompt), `${ruta}: sale «${palabra}»:\n${prompt}`);
+  }
+  assert(!/@/.test(prompt), `${ruta}: sale un correo`);
+  assert(!/\d{3}[\s.-]?\d{3,7}[\s.-]?\d{1,4}/.test(prompt.replace(/\b\d{4}-\d{2}-\d{2}\b/g, "")), `${ruta}: sale un número largo (teléfono o cédula):\n${prompt}`);
+  assert(prompt.includes(DATO_OMITIDO), `${ruta}: no se ve la marca ${DATO_OMITIDO}`);
+};
+const listaCurso = cursos[0].estudiantesDetalle.map(({ id, nombre }) => ({ id, nombre }));
+
+check("1. Reportes (con la solicitud del docente)", () => {
+  const { prompt } = construirPeticionReportes({ cursos, accion: { titulo: "Reporte" }, solicitud: LIBRE });
+  sinDatos(prompt, "Reportes");
+});
+check("2. Mi Registro «Sugerir apoyo» (observaciones libres de cada estudiante)", () => {
+  const { prompt, seudonimos } = promptSugerirApoyo({
+    area: "Inglés", grado: "2do A", docente: "César Báez",
+    estudiantesCurso: listaCurso,
+    estudiantesEnRiesgo: [
+      { id: "e1", nombre: "Andrea Pérez Gómez", cf: 55, asistencia: 80, competenciasDebiles: ["C1"], observacion: LIBRE },
+      { id: "e4", nombre: "Luis Andrés Peña", cf: null, observacion: "Cel 809 555 1234" },
+    ],
+  });
+  sinDatos(prompt, "Registro");
+  assert(/- Estudiante 1: CF 55/.test(prompt) && /- Estudiante 2: sin calificaciones registradas/.test(prompt), prompt);
+  assert(reponerNombres("Estudiante 1 y Estudiante 2", seudonimos) === "Andrea Pérez Gómez y Luis Andrés Peña", "no se reponen");
+});
+check("3. Estudiantes, panel IA (más la solicitud del docente, que la página limpia)", () => {
+  const ctx = promptSugerirApoyo({
+    area: "Inglés", grado: "2do A", estudiantesCurso: listaCurso,
+    estudiantesEnRiesgo: [{ id: "e2", nombre: "José Ramírez", cf: 92, observacion: "Nivel de riesgo: bajo" }],
+  });
+  const prompt = `${ctx.prompt}\n\nSolicitud específica del docente:\n${limpiarTextoParaIA(LIBRE, ctx.seudonimos)}`;
+  sinDatos(prompt, "Estudiantes");
+  const pagina = fuente("pages/EstudiantesPage.jsx");
+  assert(/Solicitud específica del docente:\\n\$\{limpiarTextoParaIA\(solicitud, ctx\.seudonimos\)\}/.test(pagina), "la página no limpia la solicitud");
+});
+check("4. Detalle del curso «Sugerir apoyo»", () => {
+  const { prompt } = promptSugerirApoyo({
+    area: "Inglés", grado: "Secundaria", estudiantesCurso: listaCurso,
+    estudiantesEnRiesgo: [{ id: "e1", nombre: "Andrea Pérez Gómez", cf: 55, observacion: LIBRE }],
+  });
+  sinDatos(prompt, "Detalle del curso");
+});
+check("5. Ficha «Redactar con IA» (informe a la familia con anotaciones libres)", () => {
+  const texto = [
+    "Informe para la familia de Andrea Pérez Gómez · 2do A · Inglés · 7 de diciembre de 2026",
+    "", "## Logros", "- Comprensión oral: 18/25 (72%)",
+    "", "## Observaciones del docente", `- 2026-12-01: ${LIBRE} Acuerdo: llamar a Pedro Sánchez (tutor) al 849-555-0000.`,
+  ].join("\n");
+  const { prompt, seudonimos } = construirPeticionInformeFamilia({ texto, estudiante: { id: "e1", nombre: "Andrea Pérez Gómez" }, companeros: [...listaCurso.slice(1), { id: "e6", nombre: "Pedro Sánchez" }] });
+  sinDatos(prompt, "Ficha");
+  assert(/Informe para la familia de Estudiante 1/.test(prompt) && /18\/25 \(72%\)/.test(prompt) && /2026-12-01/.test(prompt), prompt);
+  assert(reponerNombres("Querida familia de Estudiante 1:", seudonimos) === "Querida familia de Andrea Pérez Gómez:", "no se repone");
+});
+check("las 4 pantallas reponen los nombres sobre el texto acumulado", () => {
+  for (const [ruta, estado, seud] of [
+    ["pages/RegistroCalificacionesPage.jsx", "setIaTexto", "ctx.seudonimos"],
+    ["pages/EstudiantesPage.jsx", "setPanelIaTexto", "ctx.seudonimos"],
+    ["components/DetalleCurso.jsx", "setIaApoyoTexto", "ctx.seudonimos"],
+    ["pages/EstudianteDetallePage.jsx", "setInformeIa", "peticion.seudonimos"],
+  ]) {
+    const t = fuente(ruta);
+    assert(new RegExp(`recibidoIa \\+= chunk;\\s*\\n\\s*${estado}\\(reponerNombres\\(recibidoIa, ${seud.replace(".", "\\.")}\\)\\)`).test(t), `${ruta} no repone`);
+    assert(!new RegExp(`${estado}\\(\\(prev\\) => prev \\+ chunk\\)`).test(t), `${ruta} sigue pegando el texto crudo`);
+  }
+  const ficha = fuente("pages/EstudianteDetallePage.jsx");
+  assert(/prompt:\s+peticion\.prompt,/.test(ficha) && !/\$\{textoPlantilla\}/.test(ficha), "la ficha manda textoPlantilla tal cual");
+});
+check("la línea de aviso está junto a cada botón que manda datos de estudiantes", () => {
+  const esperados = { "pages/ReportesPage.jsx": 1, "pages/RegistroCalificacionesPage.jsx": 1, "pages/EstudiantesPage.jsx": 3, "components/DetalleCurso.jsx": 1, "pages/EstudianteDetallePage.jsx": 1 };
+  for (const [ruta, n] of Object.entries(esperados)) {
+    const usos = (fuente(ruta).match(/<AvisoSeudonimos \/>/g) || []).length;
+    assert(usos === n, `${ruta}: ${usos} en vez de ${n}`);
+  }
+  assert(/Se enviará con seudónimos\. Revisa que tus notas no incluyan otros datos personales/.test(fuente("components/AvisoSeudonimos.jsx")), "texto");
 });
 
 console.log("\nLectura de fotos de listas\n");

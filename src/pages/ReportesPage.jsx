@@ -5,6 +5,7 @@ import "./ReportesPage.css";
 import { mostrarPromedio, promedioGlobal, textoSobreCursos, tienePromedio } from "../utils/promediosCurso.js";
 import { construirPeticionReportes } from "../utils/reportesIA.js";
 import { reponerNombres } from "../utils/seudonimosIA.js";
+import AvisoSeudonimos from "../components/AvisoSeudonimos.jsx";
 
 function barWidth(valor, max) {
   if (!max || !valor) return "0%";
@@ -198,6 +199,7 @@ export default function ReportesPage({
               >
                 {reporteGenerando ? "Generando..." : "Regenerar"}
               </button>
+              <AvisoSeudonimos />
               <button
                 type="button"
                 className="rep-ia-btn secondary"

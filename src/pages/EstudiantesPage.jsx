@@ -14,6 +14,8 @@ const conPct = (v) => (v === null || v === undefined || v === "" ? "—" : `${v}
 const oGuion = (v) => (v === null || v === undefined || v === "" ? "—" : v);
 import LectorFotoLista from "../components/LectorFotoLista.jsx";
 import { LECTURA_FOTO_LISTA } from "../config/funcionesBeta.js";
+import { limpiarTextoParaIA, reponerNombres } from "../utils/seudonimosIA.js";
+import AvisoSeudonimos from "../components/AvisoSeudonimos.jsx";
 import { guardarEstadoDetalleEstudiante, obtenerEstadoDetalleEstudiante } from "../firebase.js";
 
 function capitalizarNombre(str) {
@@ -172,7 +174,10 @@ function EstudiantesPage({
       ctx = await buildAIContext("sugerir_apoyo", {
         area:  est.area  || "",
         grado: est.grado || "",
+        // Toda la lista: si la solicitud nombra a un compañero, también va con seudónimo
+        estudiantesCurso: estudiantes.map((e) => ({ id: e.id, nombre: e.nombre })),
         estudiantesEnRiesgo: [{
+          id:                 est.id,
           nombre:             est.nombre,
           cf:                 est.promedio ?? null, // sin notas: «sin calificaciones registradas», no 0
           asistencia:         est.asistencia ?? null,
@@ -191,13 +196,16 @@ function EstudiantesPage({
       ? LEARNING_EVENTS.INFORME_ESTUDIANTE_GENERADO
       : LEARNING_EVENTS.IA_RECOMENDACION_GENERADA;
 
+    let recibidoIa = "";
     AIService.generate({
       module:    "registro-apoyo",
-      prompt:    solicitud ? `${ctx.prompt}\n\nSolicitud específica del docente:\n${solicitud}` : ctx.prompt,
+      prompt:    solicitud ? `${ctx.prompt}\n\nSolicitud específica del docente:\n${limpiarTextoParaIA(solicitud, ctx.seudonimos)}` : ctx.prompt,
       system:    ctx.system,
       maxTokens: accion === "informe" ? 2000 : ctx.recommendedMaxTokens,
       onChunk: (chunk) => {
-        setPanelIaTexto((prev) => prev + chunk);
+        // Aviso de privacidad: la IA recibió seudónimos; los nombres se reponen aquí
+        recibidoIa += chunk;
+        setPanelIaTexto(reponerNombres(recibidoIa, ctx.seudonimos));
         setTimeout(() => panelIaRef.current?.scrollTo({ top: panelIaRef.current.scrollHeight, behavior: "smooth" }), 50);
       },
       onFinish: () => {
@@ -540,6 +548,7 @@ function EstudiantesPage({
             >
               {panelIaGenerando && panelIaAccion === "informe" ? "⏳ Generando..." : "✨ Informe IA"}
             </button>
+            <AvisoSeudonimos />
           </div>
         </article>
       )}
@@ -920,6 +929,7 @@ function EstudiantesPage({
                   >
                     {panelIaGenerando && panelIaAccion === "recomendaciones" ? "⏳ Generando..." : "Ver recomendaciones IA"}
                   </button>
+                  <AvisoSeudonimos />
                 </article>
                 <button
                   type="button"
@@ -930,6 +940,7 @@ function EstudiantesPage({
                   {panelIaGenerando && panelIaAccion === "informe" ? "⏳ Generando informe..." : "✨ Generar Informe Individual IA"}
                 </button>
                 <p className="ia-informe-caption">Genera fortalezas, debilidades, acuerdos y recomendaciones para la familia.</p>
+                <AvisoSeudonimos />
 
                 {panelIaError && (
                   <p style={{ color: "#dc2626", fontSize: "0.8rem", marginTop: 8 }}>⚠️ {panelIaError}</p>

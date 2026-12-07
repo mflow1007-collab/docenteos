@@ -22,6 +22,9 @@ import { notasCalculadas } from "../utils/registroVista.js";
 import { desgloseCelda, referenciasDePlanes } from "../utils/desgloseNota.js";
 import DesgloseNota from "../components/DesgloseNota.jsx";
 import { proximaEntregaReportes } from "../data/calendarioEscolarMINERD.js";
+import { construirPeticionInformeFamilia } from "../utils/informeFamiliaIA.js";
+import { reponerNombres } from "../utils/seudonimosIA.js";
+import AvisoSeudonimos from "../components/AvisoSeudonimos.jsx";
 
 const EVALUACIONES_BASE_DETALLE = [];
 
@@ -66,7 +69,7 @@ function CedulaEditable({ estudiante, onGuardar }) {
   );
 }
 
-function EstudianteDetallePage({ estudiante, onVolver = () => {}, initialTab = "Resumen", onTabChange = () => {}, onGuardarCedula = null }) {
+function EstudianteDetallePage({ estudiante, companeros = [], onVolver = () => {}, initialTab = "Resumen", onTabChange = () => {}, onGuardarCedula = null }) {
   const tabs = ["Resumen", "Rendimiento", "Evaluaciones", "Actividades", "Evidencias", "Registro anecdótico", "Asistencia", "Intervenciones", TAB_INFORME];
   const [tabActiva, setTabActiva] = useState(tabValida(initialTab));
   const [periodoActual, setPeriodoActual] = useState(2);
@@ -465,13 +468,17 @@ function EstudianteDetallePage({ estudiante, onVolver = () => {}, initialTab = "
     setTabActiva(TAB_INFORME);
 
     const system = await conFundamento("Eres un docente dominicano que escribe a la familia de un estudiante. Usa SOLO los datos del informe que se te da: no inventes logros, notas, fechas ni hechos. Lenguaje claro, cálido y breve, en español. Mantén los avisos que traiga el informe (notas que no coinciden, datos sin comprobar). Usa títulos con «## » y viñetas con «- ».", estudiante?.nivel || "");
+    // Aviso de privacidad: el nombre va como seudónimo y sin datos de contacto; se repone al recibir
+    const peticion = construirPeticionInformeFamilia({ texto: textoPlantilla, estudiante, companeros });
+    let recibidoIa = "";
     AIService.generate({
       module:    "registro-apoyo",
       system,
-      prompt:    `Redacta este informe para la familia, sin añadir datos:\n\n${textoPlantilla}`,
+      prompt:    peticion.prompt,
       maxTokens: 1200,
       onChunk: (chunk) => {
-        setInformeIa((prev) => prev + chunk);
+        recibidoIa += chunk;
+        setInformeIa(reponerNombres(recibidoIa, peticion.seudonimos));
         setTimeout(() => informeIaRef.current?.scrollTo({ top: informeIaRef.current.scrollHeight, behavior: "smooth" }), 50);
       },
       onFinish: () => {
@@ -817,6 +824,7 @@ function EstudianteDetallePage({ estudiante, onVolver = () => {}, initialTab = "
               <button type="button" className="secundario" onClick={manejarGenerarInformeIA} disabled={informeIaGenerando}>
                 {informeIaGenerando ? "⏳ Redactando…" : "✨ Redactar con IA (gasta créditos)"}
               </button>
+              <AvisoSeudonimos />
               {informeIa && !informeIaGenerando && !informeIaAprobado && (
                 <button type="button" onClick={() => setInformeIaAprobado(new Date().toLocaleDateString("es-DO"))}>✅ Aprobar redacción</button>
               )}

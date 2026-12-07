@@ -5,6 +5,7 @@
  * Cada estudiante se manda como «Estudiante N». La respuesta de la IA llega con esos
  * seudónimos y el cliente vuelve a poner los nombres (solo en pantalla). Los nombres
  * que el docente escriba a mano en su solicitud también se cambian antes de enviar.
+ * Teléfonos, cédulas (con y sin guiones) y correos se cambian por «[dato omitido]».
  * PURO. Verificación: scripts/test-ia-sin-estudiantes.mjs
  */
 
@@ -79,3 +80,23 @@ export const contieneNombre = (texto, nombresReales = []) => {
   const t = sinTildes(texto).toLowerCase();
   return nombresReales.filter(Boolean).some((n) => t.includes(sinTildes(n).toLowerCase()));
 };
+
+// ── Datos de contacto e identidad ─────────────────────────────────────────────
+export const DATO_OMITIDO = "[dato omitido]";
+
+/**
+ * Cambia por «[dato omitido]» los correos, las cédulas dominicanas (000-0000000-0, con
+ * o sin guiones) y los teléfonos (809/829/849 con o sin +1, paréntesis, espacios,
+ * puntos o guiones; cualquier número de 10 cifras agrupado 3-3-4; y el local 000-0000).
+ * No toca notas, porcentajes ni fechas (AAAA-MM-DD).
+ */
+export const ocultarDatosContacto = (texto) => String(texto || "")
+  .replace(/[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}/g, DATO_OMITIDO)
+  .replace(/(?<![\d-])\d{3}[-\s]?\d{7}[-\s]?\d(?![\d-])/g, DATO_OMITIDO)
+  .replace(/(?:\+?1[\s.-]?)?\(?\b8[024]9\)?[\s.-]?\d{3}[\s.-]?\d{4}\b/g, DATO_OMITIDO)
+  .replace(/(?<![\d-])\(?\d{3}\)?[\s.-]\d{3}[\s.-]\d{4}(?![\d-])/g, DATO_OMITIDO)
+  .replace(/(?<![\d-])\d{3}-\d{4}(?![\d-])/g, DATO_OMITIDO);
+
+/** Lo que se aplica a todo texto que va a la IA: primero contactos, luego nombres. */
+export const limpiarTextoParaIA = (texto, seudonimos) =>
+  ocultarNombresEnTexto(ocultarDatosContacto(texto), seudonimos);
