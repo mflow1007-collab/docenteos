@@ -287,7 +287,7 @@ export default function CoachIA({ pagina = 'inicio', formulario = {} }) {
               marginTop: 14, fontSize: 11, color: '#94a3b8',
               textAlign: 'center', lineHeight: 1.6,
             }}>
-              DocenteOS · Plataforma pedagógica MINERD
+              DocenteOS · Alineada con el currículo del MINERD
             </div>
           </div>
         )}

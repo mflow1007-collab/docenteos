@@ -248,14 +248,15 @@ export default function LoginPage() {
           <div className="lp-trust-card">
             <ShieldCheck size={18} className="lp-trust-icon" aria-hidden="true" />
             <div>
-              <strong>Plataforma oficial del MINERD</strong>
-              <span>Segura · Confiable · Hecha para docentes</span>
+              {/* DocenteOS es independiente: no es del MINERD ni tiene su respaldo (aviso de privacidad) */}
+              <strong>Hecha por un docente, para docentes</strong>
+              <span>Alineada con el currículo del MINERD</span>
             </div>
           </div>
 
           {/* Footer del panel */}
           <p className="lp-left-footer">
-            República Dominicana | MINERD — Versión Beta v1.0
+            República Dominicana — Versión Beta v1.0
           </p>
         </div>
       </aside>
