@@ -14,11 +14,23 @@
 export const ESTADOS_PERFIL = ["cargando", "sin_perfil", "listo", "error"];
 
 /**
+ * Sin conexión, Firestore entrega el documento como «inexistente» sacado de la caché
+ * (metadata.fromCache), no como un error (medido en el emulador, 2026-12-07). Eso NO
+ * es «sin perfil»: se espera la respuesta del servidor y, si no llega en este tiempo,
+ * es un error de conexión (pantalla con «Reintentar», nunca la bienvenida).
+ */
+export const TIEMPO_CONFIRMAR_PERFIL_MS = 8000;
+export const MOTIVO_SIN_CONFIRMAR = "sin_confirmar";
+export const MOTIVO_SIN_CONEXION = "sin conexión: no se pudo confirmar tu perfil con el servidor";
+
+/**
  * Estado a partir de lo que devolvió el documento usuarios/{uid}.
  * @param {{ exists: () => boolean, data: () => object }|null} snap
  */
 export const estadoPerfilDesdeDocumento = (snap) => {
   if (!snap || typeof snap.exists !== "function" || !snap.exists()) {
+    // «No existe» según la caché (sin conexión): aún no se sabe; nunca «sin_perfil»
+    if (snap?.metadata?.fromCache) return { estado: "cargando", completo: false, motivo: MOTIVO_SIN_CONFIRMAR };
     return { estado: "sin_perfil", completo: false, motivo: "" };
   }
   const datos = snap.data() || {};

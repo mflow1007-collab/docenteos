@@ -4,7 +4,7 @@ import { doc, onSnapshot } from 'firebase/firestore'
 import { auth, db, marcarCierreSesion } from '../firebase.js'
 import { normalizarPerfilParaFormulario } from '../services/perfilInstitucionalService.js'
 import { checkAndSyncExpiration } from '../services/subscriptionService.js'
-import { estadoPerfilDesdeDocumento, estadoPerfilDesdeError } from '../utils/estadoPerfil.js'
+import { MOTIVO_SIN_CONEXION, MOTIVO_SIN_CONFIRMAR, TIEMPO_CONFIRMAR_PERFIL_MS, estadoPerfilDesdeDocumento, estadoPerfilDesdeError } from '../utils/estadoPerfil.js'
 
 // ── Context ───────────────────────────────────────────────────────────────────
 const AuthContext = createContext(null)
@@ -97,11 +97,28 @@ export function AuthProvider({ children }) {
       return undefined
     }
 
+    // Sin conexión: si el servidor no confirma el perfil a tiempo, es un error de
+    // conexión (pantalla de error con «Reintentar»), nunca la bienvenida
+    let esperaServidor = null
+    const dejarDeEsperar = () => { if (esperaServidor) { clearTimeout(esperaServidor); esperaServidor = null } }
     const unsubFirestore = onSnapshot(
       doc(db, 'usuarios', uid),
       (snap) => {
-        const datos = snap.data() || {}
         const estado = estadoPerfilDesdeDocumento(snap)
+        if (estado.motivo === MOTIVO_SIN_CONFIRMAR) {
+          // «No existe» según la caché: no se toca el perfil ni la suscripción; se espera al servidor
+          if (!esperaServidor) {
+            esperaServidor = setTimeout(() => {
+              esperaServidor = null
+              setPerfilCompleto(false)
+              setPerfilEstado('error')
+              setMotivoPerfil(MOTIVO_SIN_CONEXION)
+            }, TIEMPO_CONFIRMAR_PERFIL_MS)
+          }
+          return
+        }
+        dejarDeEsperar()
+        const datos = snap.data() || {}
 
         setPerfil(datos?.perfilInstitucional ?? null)
         setRol(datos?.rol ?? 'docente')
@@ -133,6 +150,7 @@ export function AuthProvider({ children }) {
         checkAndSyncExpiration(uid, datos).catch(() => {})
       },
       (err) => {
+        dejarDeEsperar()
         // D2: un fallo de lectura NO es «sin perfil»: no manda a la bienvenida
         console.error('[AuthContext] Error en snapshot de Firestore:', err)
         const estado = estadoPerfilDesdeError(err)
@@ -142,7 +160,7 @@ export function AuthProvider({ children }) {
       },
       )
 
-    return () => unsubFirestore()
+    return () => { dejarDeEsperar(); unsubFirestore() }
   }, [uid, intentoPerfil])
 
   const cargando =
