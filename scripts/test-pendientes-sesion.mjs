@@ -22,6 +22,8 @@ import {
 import {
   decisionesAntesDeSalir, describirPendientesSesion, registrarFuentePendientes, subirPendientesSesion,
 } from "../src/services/pendientesSesion.js";
+import { decidirReintentoNota, detalleConflictoNota } from "../src/utils/conflictoNota.js";
+import { errorConflicto } from "../src/services/pendientesLocales.js";
 
 let pasos = 0, fallos = 0;
 const check = async (n, fn) => { try { await fn(); pasos += 1; console.log(`  ✓ ${n}`); } catch (e) { fallos += 1; console.log(`  ✗ ${n}: ${e.message}`); } };
@@ -197,7 +199,7 @@ await check("Registro y Modo Aula registran su fuente; las subidas llevan tiempo
   assert(/registrarFuentePendientes\(`registro:\$\{cursoId\}`/.test(r), "fuente del Registro");
   assert(/conTiempoLimite\(guardar\(nota\), tiempoLimiteMs\)/.test(fuente("utils/registroGuardado.js")), "tiempo límite en notas");
   assert((r.match(/guardarRegistroNota\(nota\)/g) || []).length === 1, "una sola llamada directa (la de desmontar)");
-  assert(/registrarPendiente\(\{ uid, tipo: "nota_indicador"/.test(r), "nota pendiente");
+  assert(/registrarPendiente\(\{\s*uid, tipo: "nota_indicador"/.test(r), "nota pendiente");
   const m = fuente("pages/ModoAulaPage.jsx");
   assert(/registrarFuentePendientes\('modo-aula'/.test(m) && /decision: \(\) =>/.test(m), "fuente de Modo Aula");
   assert(/await conTiempoLimite\(crearEvidencia\(ev\)\)/.test(m), "tiempo límite en evidencias");
@@ -210,6 +212,125 @@ await check("App: clasifica y reintenta al entrar, reintenta al volver la conexi
   assert(/addEventListener\('online', alVolver\)/.test(t), "al volver la conexión");
   assert(/pendientesNube\.total > 0 &&/.test(t), "aviso");
   assert(/error instanceof ErrorCierreConPendientes/.test(t) && /<DialogoCierreSesion/.test(t), "diálogo");
+});
+
+console.log("\nPR b — reintentos idempotentes (mismo id de documento)\n");
+
+await check("TODOS los reintentos escriben en un id fijo; ninguno usa addDoc", () => {
+  const f = fuente("firebase.js");
+  const cuerpo = (nombre) => { const i = f.indexOf(`export const ${nombre} =`); return f.slice(i, f.indexOf("\nexport const ", i + 10)); };
+  const nota = cuerpo("guardarRegistroNota");
+  assert(/doc\(db, "usuarios", uid, "cursos", String\(payload\.cursoId\), "registroNotas", notaId\)/.test(nota) && /setDoc\(\s*ref,[\s\S]*\{ merge: true \}/.test(nota) && !/addDoc/.test(nota), "notas: registroNotas/{notaId}");
+  const ev = cuerpo("prepararEvidenciaEstudiante");
+  assert(/"evidencias", evidenciaId\)/.test(ev) && /"evidenciasPedagogicas", evidenciaId\)/.test(ev) && !/addDoc/.test(ev), "evidencias: …/{evidenciaId}");
+  assert(/String\(evidencia\.evidenciaId \|\| evidencia\.id/.test(ev), "el id de la evidencia viene de sus datos (el pendiente guarda el mismo)");
+  const ses = cuerpo("guardarSesionAula");
+  assert(!/addDoc/.test(ses) && /doc\(db, "sesiones-aula", String\(id\)\)/.test(ses) && /\{ merge: true \}/.test(ses), "sesiones-aula: id fijo");
+  const reg = cuerpo("guardarRegistroCalificaciones");
+  assert(/`\$\{user\.uid\}_\$\{cursoId\}`/.test(reg) && !/addDoc/.test(reg), "registro: {uid}_{curso}");
+  const legacy = fuente("services/nucleoPedagogicoService.js");
+  assert(/doc\(db, "usuarios", uid, "evidenciasPedagogicas", evidencia\.id\)/.test(legacy), "legacy: evidenciasPedagogicas/{evidencia.id}");
+  const m = fuente("pages/ModoAulaPage.jsx");
+  assert(/\}, \{ id: idSesionRef\.current\.id \}\)/.test(m), "Modo Aula pasa el id fijo de la sesión");
+  assert(/if \(idSesionRef\.current\.clave !== claveSesion\)/.test(m), "el id se reutiliza en cada reintento de la misma clase");
+});
+await check("la escritura original llega DESPUÉS del tiempo límite, el reintento corre: queda UN documento", async () => {
+  const almacen = new AlmacenFalso();
+  const nube = new Map(); // ruta → datos
+  const escribir = (ruta, datos) => { nube.set(ruta, datos); };
+  const ev = { id: "modo-aula-1796571271265", texto: "sin conexión" };
+  const ruta = (e) => `usuarios/${A}/evidenciasPedagogicas/${e.id}`; // misma forma que prepararEvidenciaEstudiante
+  // 1) La página escribe; sin conexión la escritura se queda en cola y llega tarde (60 ms)
+  let soltarOriginal;
+  const original = new Promise((r) => { soltarOriginal = r; }).then(() => escribir(ruta(ev), { ...ev, de: "original" }));
+  let error = null;
+  try { await conTiempoLimite(original, 20); } catch (e) { error = e; }
+  assert(error?.code === "tiempo-agotado", "no venció el tiempo límite");
+  registrarPendiente({ uid: A, tipo: "evidencia", id: ev.id, datos: ev }, { almacen });
+  // 2) Vuelve la conexión: corre el reintento, y después llega la original
+  const r = await reintentarPendientes(A, { evidencia: async (d) => escribir(ruta(d), { ...d, de: "reintento" }) }, { almacen });
+  soltarOriginal(); await original;
+  assert(r.subidos.length === 1 && !pendientesDe(A, { almacen }).length, "el pendiente no se quitó");
+  assert(nube.size === 1 && nube.has(ruta(ev)), `documentos: ${[...nube.keys()].join(", ")}`);
+});
+
+console.log("\nPR b — sin pisar una nota más nueva\n");
+
+const BASE = Date.parse("2026-12-06T15:00:00Z"); // actualizadoEn de la nube leído al editar
+const ts = (ms) => ({ toMillis: () => ms }); // como un Timestamp de Firestore
+const local = { notaId: "e1_a1", valorObtenido: 12, observacion: "", fechaActualizacion: "2026-12-06T15:05:00Z" };
+await check("decisión con la base: mismo valor → quitar sin escribir; nube = base → escribir; distinta de la base y otro valor → conflicto", () => {
+  assert(decidirReintentoNota(local, { valorObtenido: 12, actualizadoEn: ts(BASE + 999) }, BASE) === "ya_esta", "mismo valor");
+  assert(decidirReintentoNota(local, { valorObtenido: 30, actualizadoEn: ts(BASE) }, BASE) === "subir", "nube = base");
+  assert(decidirReintentoNota(local, { valorObtenido: 30, actualizadoEn: ts(BASE + 1) }, BASE) === "conflicto", "nube más nueva");
+  assert(decidirReintentoNota(local, { valorObtenido: 30, actualizadoEn: ts(BASE - 1) }, BASE) === "conflicto", "nube distinta (aunque «más vieja»)");
+  assert(decidirReintentoNota(local, null, null) === "subir", "no existía y sigue sin existir");
+  assert(decidirReintentoNota(local, { valorObtenido: 30, actualizadoEn: ts(BASE) }, undefined) === "conflicto", "base desconocida: no se pisa");
+});
+await check("el reloj del equipo adelantado o atrasado no cambia el resultado", () => {
+  const casos = [
+    [{ valorObtenido: 12, actualizadoEn: ts(BASE + 5) }, "ya_esta"],
+    [{ valorObtenido: 30, actualizadoEn: ts(BASE) }, "subir"],
+    [{ valorObtenido: 30, actualizadoEn: ts(BASE + 60000) }, "conflicto"],
+  ];
+  const realNow = Date.now;
+  try {
+    for (const desfase of [0, 3 * 3600_000, -3 * 3600_000, 400 * 86400_000, -400 * 86400_000]) {
+      Date.now = () => realNow() + desfase;
+      // La edición también lleva la hora del equipo desfasada: no debe importar
+      const editada = { ...local, fechaActualizacion: new Date(Date.parse(local.fechaActualizacion) + desfase).toISOString() };
+      for (const [nube, esperado] of casos) {
+        const r = decidirReintentoNota(editada, nube, BASE);
+        assert(r === esperado, `reloj ${desfase / 3600_000} h: ${r} en vez de ${esperado}`);
+      }
+    }
+  } finally { Date.now = realNow; }
+});
+const subidorFalso = (nube, escritas) => async (nota, p = {}) => {
+  const doc = nube.get(nota.notaId) || null;
+  const decision = decidirReintentoNota(nota, doc, p.base);
+  if (decision === "ya_esta") return;
+  if (decision === "conflicto") throw errorConflicto(detalleConflictoNota(nota, doc));
+  escritas.push(nota.notaId); nube.set(nota.notaId, { ...nota, actualizadoEn: ts(BASE + 100000) });
+};
+await check("caso 1 — otro cambió la nota en la nube: NO se sobrescribe; queda «conflicto» con los dos valores y no se reintenta sola", async () => {
+  const almacen = new AlmacenFalso();
+  const nube = new Map([["e1_a1", { valorObtenido: 30, actualizadoEn: ts(BASE + 60000) }]]);
+  const escritas = [];
+  registrarPendiente({ uid: A, tipo: "nota_indicador", id: "e1_a1", datos: local, base: BASE, descripcion: "Nota de Andrea: 12" }, { almacen });
+  const r1 = await reintentarPendientes(A, { nota_indicador: subidorFalso(nube, escritas) }, { almacen });
+  assert(!escritas.length && nube.get("e1_a1").valorObtenido === 30, "pisó la nota más nueva");
+  const p = pendientesDe(A, { almacen })[0];
+  assert(p?.estado === "conflicto" && p.conflicto.nube.valorObtenido === 30 && p.conflicto.local.valorObtenido === 12 && p.base === BASE, JSON.stringify(p));
+  assert(r1.fallidos[0]?.error.startsWith("conflicto:"), r1.fallidos[0]?.error);
+  assert(resumenPendientes(A, { almacen }).conflictos.length === 1, "el aviso no lo ve");
+  let llamado = false;
+  const r2 = await reintentarPendientes(A, { nota_indicador: async () => { llamado = true; } }, { almacen });
+  assert(!llamado && r2.fallidos.length === 1, "se reintentó solo un conflicto");
+});
+await check("caso 2 — nadie la tocó (nube = base): se escribe; si la nube ya tenía ese valor, se quita sin escribir", async () => {
+  const almacen = new AlmacenFalso();
+  const nube = new Map([["e1_a1", { valorObtenido: 30, actualizadoEn: ts(BASE) }], ["e2_a1", { valorObtenido: 7, actualizadoEn: ts(BASE + 60000) }]]);
+  const escritas = [];
+  registrarPendiente({ uid: A, tipo: "nota_indicador", id: "e1_a1", datos: local, base: BASE }, { almacen });
+  registrarPendiente({ uid: A, tipo: "nota_indicador", id: "e2_a1", datos: { ...local, notaId: "e2_a1", valorObtenido: 7 }, base: BASE }, { almacen });
+  const r = await reintentarPendientes(A, { nota_indicador: subidorFalso(nube, escritas) }, { almacen });
+  assert(JSON.stringify(escritas) === '["e1_a1"]' && nube.get("e1_a1").valorObtenido === 12, `escritas ${escritas}`);
+  assert(r.subidos.length === 2 && !pendientesDe(A, { almacen }).length, JSON.stringify(r));
+});
+await check("el subidor real de notas mira la nube antes de escribir, y el docente elige en el aviso", () => {
+  const s = fuente("services/subidaPendientes.js");
+  const i = s.indexOf("export const subirNotaSinPisar");
+  const cuerpo = s.slice(i, s.indexOf("\n};", i));
+  assert(cuerpo.indexOf("leerRegistroNotaNube(") > 0 && cuerpo.indexOf("decidirReintentoNota(") > cuerpo.indexOf("leerRegistroNotaNube(") && cuerpo.indexOf("guardarRegistroNota(nota)") > cuerpo.indexOf('decision === "conflicto"'), "orden: leer → decidir → escribir");
+  assert(/nota_indicador: \(nota, pendiente = \{\}\) => subirNotaSinPisar\(nota, pendiente\.base\)/.test(s), "el reintento usa subirNotaSinPisar con la base");
+  const reg = fuente("pages/RegistroCalificacionesPage.jsx");
+  assert(/await subirNotaSinPisar\(nota, baseNubeRef\.current\[nota\.notaId\]\);/.test(reg), "«Cerrar sesión» del Registro también");
+  assert(/datos: nota, base: baseNubeRef\.current\[nota\.notaId\]/.test(reg), "el pendiente guarda la base leída");
+  assert(/baseNubeRef\.current = notasRes\?\.mode === "firebase"/.test(reg), "la base sale de la lectura de la nube");
+  assert(!/Date\.now|fechaActualizacion/.test(fuente("utils/conflictoNota.js").split("export const decidirReintentoNota")[1].split("export const detalleConflictoNota")[0]), "la decisión no usa la hora del equipo");
+  const app = fuente("App.jsx");
+  assert(/resolverConflictoNota\(p, "nube"\)/.test(app) && /resolverConflictoNota\(p, "local"\)/.test(app), "faltan las dos opciones");
 });
 
 console.log(`\nPendientes y cierre de sesión: ${pasos} pasos, ${fallos} fallos`);

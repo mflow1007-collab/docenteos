@@ -511,6 +511,11 @@ function leerProgresoLocal(planId, diaNum) {
   catch { return null }
 }
 
+// PR b: id fijo de la sesión de una clase (se reutiliza en cada reintento hasta guardarla)
+function nuevoIdSesionAula(uid, planId, diaNum) {
+  return `aula-${uid || 'local'}-${planId}-${diaNum}-${Date.now()}`
+}
+
 function guardarProgresoLocal(planId, diaNum, data) {
   if (!puedeEscribirLocal()) return // pieza 2: nada en local después de «Cerrar sesión»
   try { localStorage.setItem(`docenteos_modo_aula_${planId}_${diaNum}`, JSON.stringify({ ...data, ts: Date.now() })) }
@@ -930,6 +935,7 @@ export default function ModoAulaPage({ cursos = [], cursoActivo = null, onIrA, o
   const [finOk,        setFinOk]        = useState(false)
   const [errorFin,     setErrorFin]     = useState('')
   const sesionGuardadaRef = useRef('')
+  const idSesionRef = useRef({ clave: '', id: '' })
   const [guardandoRecursos, setGuardandoRecursos] = useState(false)
   const [errorRecursos, setErrorRecursos] = useState('')
   const [guiaEstado, setGuiaEstado] = useState(null) // null | {cargando, texto} | {error}
@@ -1240,6 +1246,11 @@ export default function ModoAulaPage({ cursos = [], cursoActivo = null, onIrA, o
     })
     const claseCapa = claseCapaDelDia(planActivo, diaActivo)
     const claveSesion = `${planActivo?.id}-${diaActivo?.diaNum}`
+    // PR b: un id fijo por clase mientras no se guarde. Si un intento se queda esperando
+    // (sin conexión) y se reintenta, los dos escriben el MISMO documento: una sola sesión.
+    if (idSesionRef.current.clave !== claveSesion) {
+      idSesionRef.current = { clave: claveSesion, id: nuevoIdSesionAula(auth?.currentUser?.uid, planActivo?.id, diaActivo?.diaNum) }
+    }
     // Si ya se guardó y solo faltó marcarla, reintentar no duplica la sesión
     const sesion = sesionGuardadaRef.current === claveSesion ? { success: true } : await guardarSesionAula({
       cursoId: cursoParaAula?.id, claseId: claseCapa?.claseId,
@@ -1256,7 +1267,7 @@ export default function ModoAulaPage({ cursos = [], cursoActivo = null, onIrA, o
         estudianteNombre: e.estudianteNombre || '',
       })),
       estadoClase: 'finalizada',
-    }).catch(() => ({ success: false }))
+    }, { id: idSesionRef.current.id }).catch(() => ({ success: false }))
     if (!sesion?.success) {
       setErrorFin('No se pudo guardar la clase. Revisa la conexión y vuelve a finalizarla.')
       setGuardandoFin(false)
@@ -1277,6 +1288,7 @@ export default function ModoAulaPage({ cursos = [], cursoActivo = null, onIrA, o
       }
     }
     sesionGuardadaRef.current = ''
+    idSesionRef.current = { clave: '', id: '' }
     persistir({ estadoClase: 'finalizada' })
     setEstadoClase('finalizada')
     setTimerOn(false)

@@ -14,6 +14,7 @@ import { cerrarSesion, ErrorCierreConPendientes } from "./auth";
 import { decisionesAntesDeSalir } from "./services/pendientesSesion.js";
 import { resumenPendientes, suscribirPendientes } from "./services/pendientesLocales.js";
 import { prepararPendientesAlEntrar, reintentarAlVolverConexion } from "./services/entradaPendientes.js";
+import { resolverConflictoNota } from "./services/subidaPendientes.js";
 import DialogoCierreSesion from "./components/DialogoCierreSesion.jsx";
 import { useAuth } from "./context/AuthContext.jsx";
 import AdminBar from "./components/AdminBar.jsx";
@@ -843,6 +844,21 @@ function AppInner() {
                 <summary>Ver cuáles</summary>
                 <ul>{pendientesNube.lista.map((d, i) => <li key={i}>{d}</li>)}</ul>
               </details>
+              {/* PR b: la nube tiene una nota más nueva que la de este equipo: elige el docente */}
+              {pendientesNube.conflictos.map((p) => (
+                <div key={p.clave} className="app-conflicto-nota" data-conflicto={p.id} style={{ marginTop: 8 }}>
+                  <strong>{p.descripcion}</strong>
+                  <div>La nube tiene <b>{String(p.conflicto?.nube?.valorObtenido ?? "") || "vacía"}</b>, cambiada después de tu edición; este equipo tiene <b>{String(p.conflicto?.local?.valorObtenido ?? "") || "vacía"}</b>. ¿Cuál se queda?</div>
+                  <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 4 }}>
+                    <button type="button" onClick={() => resolverConflictoNota(p, "nube").catch((e) => setErrorCarga(`No se pudo resolver: ${e.message}`))}>
+                      Quedarme con la de la nube ({String(p.conflicto?.nube?.valorObtenido ?? "") || "vacía"})
+                    </button>
+                    <button type="button" onClick={() => resolverConflictoNota(p, "local").catch((e) => setErrorCarga(`No se pudo guardar la tuya: ${e.message}`))}>
+                      Usar la de este equipo ({String(p.conflicto?.local?.valorObtenido ?? "") || "vacía"})
+                    </button>
+                  </div>
+                </div>
+              ))}
             </span>
           </div>
         )}

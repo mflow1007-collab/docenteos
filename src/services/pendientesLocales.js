@@ -57,12 +57,18 @@ const guardarPendientes = (lista, { almacen = almacenPorDefecto() } = {}) => {
 };
 
 /** Apunta (o actualiza) un pendiente. Sin uid no se apunta: no se sabría de quién es. */
-export const registrarPendiente = ({ uid, tipo, id, datos, descripcion = "" }, { almacen = almacenPorDefecto(), ahora = Date.now() } = {}) => {
+export const registrarPendiente = ({ uid, tipo, id, datos, descripcion = "", estado = "", conflicto = null, base }, { almacen = almacenPorDefecto(), ahora = Date.now() } = {}) => {
   if (!uid || !tipo || !id) return false;
   const lista = leerPendientes({ almacen });
   const clave = `${tipo}:${id}`;
   const previo = lista.find((p) => p.clave === clave && p.uid === uid);
-  const nuevo = { clave, id: String(id), uid, tipo, descripcion, datos, creadoEn: previo?.creadoEn || ahora, intentos: previo?.intentos || 0, ultimoError: previo?.ultimoError || "" };
+  const nuevo = {
+    clave, id: String(id), uid, tipo, descripcion, datos, creadoEn: previo?.creadoEn || ahora,
+    intentos: previo?.intentos || 0, ultimoError: previo?.ultimoError || "",
+    ...(estado ? { estado, conflicto } : {}),
+    // Notas: el actualizadoEn de la nube leído al editar (src/utils/conflictoNota.js)
+    ...(base !== undefined ? { base } : previo && previo.base !== undefined ? { base: previo.base } : {}),
+  };
   guardarPendientes([...lista.filter((p) => !(p.clave === clave && p.uid === uid)), nuevo], { almacen });
   return true;
 };
@@ -84,6 +90,7 @@ export const resumenPendientes = (uid, opciones) => {
     evidencias: mios.filter((p) => p.tipo.startsWith("evidencia")).length,
     notas: mios.filter((p) => p.tipo === "nota_indicador").length,
     lista: mios.map((p) => p.descripcion || `${p.tipo} ${p.id}`),
+    conflictos: mios.filter((p) => p.estado === "conflicto"),
   };
 };
 
@@ -97,10 +104,15 @@ export const reintentarPendientes = async (uid, subidores = {}, { almacen = alma
   const subidos = [];
   const fallidos = [];
   for (const p of mios) {
+    // PR b: una nota en conflicto (la nube tiene una más nueva) no se reintenta: elige el docente
+    if (p.estado === "conflicto") {
+      fallidos.push({ ...p, error: textoConflicto(p.conflicto) });
+      continue;
+    }
     const subir = subidores[p.tipo];
     try {
       if (!subir) throw new Error(`no sé subir «${p.tipo}»`);
-      await conTiempoLimite(subir(p.datos), tiempoLimiteMs);
+      await conTiempoLimite(subir(p.datos, p), tiempoLimiteMs);
       quitarPendiente(p, { almacen });
       subidos.push(p);
     } catch (error) {
@@ -109,13 +121,25 @@ export const reintentarPendientes = async (uid, subidores = {}, { almacen = alma
       if (actual) {
         actual.intentos = (actual.intentos || 0) + 1;
         actual.ultimoError = String(error?.code || error?.message || error);
+        if (error?.code === "conflicto") {
+          actual.estado = "conflicto";
+          actual.conflicto = error.conflicto;
+        }
         guardarPendientes(lista, { almacen });
       }
-      fallidos.push({ ...p, error: String(error?.message || error) });
+      fallidos.push({ ...p, error: error?.code === "conflicto" ? textoConflicto(error.conflicto) : String(error?.message || error) });
     }
   }
   return { subidos, fallidos };
 };
+
+/** Texto del conflicto para el aviso y para «Cerrar sesión». */
+export const textoConflicto = (c = {}) =>
+  `conflicto: la nube tiene ${c?.nube?.valorObtenido === "" ? "vacía" : c?.nube?.valorObtenido} (cambiada después) y este equipo ${c?.local?.valorObtenido === "" ? "vacía" : c?.local?.valorObtenido}. Elige cuál se queda en el aviso de pendientes.`;
+
+/** Error de un subidor cuando la nube tiene un valor más nuevo. */
+export const errorConflicto = (conflicto) =>
+  Object.assign(new Error(textoConflicto(conflicto)), { code: "conflicto", conflicto });
 
 // ── Cuarentena (D7, D14) ──────────────────────────────────────────────────────
 /** FNV-1a de 32 bits en base 36: estable y sin dependencias. */

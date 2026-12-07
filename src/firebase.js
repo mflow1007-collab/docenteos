@@ -998,6 +998,16 @@ export const guardarRegistroNota = async (nota) => {
   return { success: true, mode: "local", data: payload };
 };
 
+/**
+ * Lee una nota por indicador en la nube (PR b: antes de reintentar una nota pendiente,
+ * saber si la nube tiene una más nueva). null si no existe. Lanza si no se puede leer.
+ */
+export const leerRegistroNotaNube = async (cursoId, notaId) => {
+  if (!(isFirebaseConfigured && auth && db && auth.currentUser)) throw new Error("sin sesión");
+  const snap = await getDoc(doc(db, "usuarios", auth.currentUser.uid, "cursos", String(cursoId), "registroNotas", String(notaId)));
+  return snap.exists() ? snap.data() : null;
+};
+
 export const obtenerRegistroNotas = async (cursoId) => {
   if (!cursoId) return { success: true, mode: "local", data: [] };
   const locales = Object.values(leerMapaLocal(registroNotasKey(cursoId)));
@@ -1920,17 +1930,23 @@ export const registrarUsoInstrumentoTema = async ({ tituloTema }) => {
 
 // ─── Modo Aula — sesiones ─────────────────────────────────────────────────────
 
-export const guardarSesionAula = async (sesion) => {
+/**
+ * Guarda la sesión de una clase. Con `id` escribe SIEMPRE en ese documento (setDoc con
+ * merge): un reintento, o la escritura original que Firestore envía tarde tras un tiempo
+ * límite, no crea una segunda sesión (PR b). Sin `id`, un documento nuevo como antes.
+ */
+export const guardarSesionAula = async (sesion, { id = "" } = {}) => {
   try {
     const user = auth?.currentUser;
     if (isFirebaseConfigured && user && db) {
-      await addDoc(collection(db, "sesiones-aula"), {
+      const ref = id ? doc(db, "sesiones-aula", String(id)) : doc(collection(db, "sesiones-aula"));
+      await setDoc(ref, {
         ...sinIndefinidos(sesion), // un `undefined` hace que Firestore rechace todo el documento
         usuario: user.uid,
         usuarioEmail: user.email,
         fecha: serverTimestamp(),
         createdAt: serverTimestamp(),
-      });
+      }, { merge: true });
       return { success: true, mode: "firebase" };
     }
     // Fallback local

@@ -13,11 +13,14 @@ import {
   obtenerRegistroCalificaciones,
   obtenerPlanificacionesDetalladas,
   obtenerRegistroNotas,
+  leerRegistroNotaNube,
   auth,
   puedeEscribirLocal,
 } from "../firebase";
 import { conTiempoLimite, quitarPendiente, registrarPendiente } from "../services/pendientesLocales.js";
 import { registrarFuentePendientes } from "../services/pendientesSesion.js";
+import { subirNotaSinPisar } from "../services/subidaPendientes.js";
+import { msDeFecha } from "../utils/conflictoNota.js";
 import { avisosGradoDelCurso } from "../services/planCurso.js";
 import { dosDecimales, evidenciasVigentes, validarPonderacion } from "../services/hiloPedagogico.js";
 import { obtenerAvanceCurricular, obtenerResultadosCurso } from "../services/avanceCurricularService.js";
@@ -49,6 +52,14 @@ import "../RegistroPage.css";
 
 const DIAS = ["L", "M", "I", "J", "V"];
 const ESTADOS_ASISTENCIA = ["", "P", "A", "T", "E"];
+
+// PR b: tras escribir una nota, su base en la nube cambió: hasta leerla de nuevo, no se sabe
+const refrescarBaseNube = (baseRef, nota) => {
+  delete baseRef.current[nota.notaId];
+  leerRegistroNotaNube(nota.cursoId, nota.notaId)
+    .then((d) => { baseRef.current[nota.notaId] = d ? (msDeFecha(d.actualizadoEn) || null) : null; })
+    .catch(() => {});
+};
 
 // Pieza 1/2: cómo se describe una nota por indicador sin subir (aviso y «Cerrar sesión»)
 const describirNotaPendiente = (nota, nombres = {}, nombreCurso = "este curso") =>
@@ -404,6 +415,10 @@ function RegistroPage({
   const notasPendientesRef = useRef({});
   // Pieza 2: hay cambios del docente en el registro que la nube aún no confirmó
   const registroSucioRef = useRef(false);
+  // PR b: por nota, el actualizadoEn de la nube que se leyó (la BASE). Un reintento solo
+  // escribe si la nube sigue en esa base; si otro la cambió, conflicto (conflictoNota.js).
+  // null = no existía; sin entrada = no se sabe (entonces, ante otro valor, conflicto).
+  const baseNubeRef = useRef({});
   const versionRegistroRef = useRef(0);
   // Nombres para describir lo pendiente («Cerrar sesión» y el aviso de la pieza 1)
   const nombresEstudiantesRef = useRef({});
@@ -653,6 +668,10 @@ function RegistroPage({
       setErrorHilo({ cursoId, motivo: fallidas.length ? `no se pudieron leer: ${fallidas.join(", ")}` : "" });
       const aspectos = (aspectosRes.data || []).sort((a, b) => (Number(a.orden) || 0) - (Number(b.orden) || 0));
       const notas = Object.fromEntries((notasRes.data || []).map((nota) => [nota.notaId || `${nota.estudianteId}_${nota.aspectoId}`, nota]));
+      // Base de cada nota leída de la nube (PR b)
+      baseNubeRef.current = notasRes?.mode === "firebase"
+        ? Object.fromEntries(Object.entries(notas).map(([id, n]) => [id, msDeFecha(n.actualizadoEn) || null]))
+        : {};
       setRegistroAspectos(aspectos);
       setRegistroNotas(notas);
       // El registro anecdótico se muestra aparte (ficha del estudiante)
@@ -717,13 +736,16 @@ function RegistroPage({
           setEstadoNotasAspectos("sin_lectura");
           return;
         }
-        lote.forEach((nota) => quitarPendiente({ uid, tipo: "nota_indicador", id: nota.notaId }));
+        lote.forEach((nota) => { quitarPendiente({ uid, tipo: "nota_indicador", id: nota.notaId }); refrescarBaseNube(baseNubeRef, nota); });
         setEstadoNotasAspectos("saved");
       } catch {
         lote.forEach((nota) => {
           notasPendientesRef.current[nota.notaId] = nota;
           // Pieza 1: queda apuntada con su dueño y se reintenta al entrar o al volver la conexión
-          registrarPendiente({ uid, tipo: "nota_indicador", id: nota.notaId, datos: nota, descripcion: describirNotaPendiente(nota, nombresEstudiantesRef.current, subidaSesionRef.current.nombreCurso) });
+          registrarPendiente({
+            uid, tipo: "nota_indicador", id: nota.notaId, datos: nota, base: baseNubeRef.current[nota.notaId],
+            descripcion: describirNotaPendiente(nota, nombresEstudiantesRef.current, subidaSesionRef.current.nombreCurso),
+          });
         });
         setEstadoNotasAspectos("error");
       }
@@ -800,13 +822,26 @@ function RegistroPage({
       if (lote.length < pendientes.length) {
         throw new Error("no se pudieron leer las notas por indicador: no se suben para no pisar lo que hay en la nube");
       }
-      // Por el mismo camino que el temporizador (lectura «ok» y tiempo límite)
-      const { bloqueadas } = await subirNotasIndicador(lote, { lecturaNotas: lecturaNotasHiloRef.current, guardar: guardarRegistroNota });
+      // Por el mismo camino que el temporizador (lectura «ok» y tiempo límite), y sin pisar
+      // una nota que la nube tenga más nueva (PR b): esa queda en conflicto y elige el docente.
+      const subirUna = async (nota) => {
+        try {
+          await subirNotaSinPisar(nota, baseNubeRef.current[nota.notaId]);
+          delete notasPendientesRef.current[nota.notaId];
+          quitarPendiente({ uid, tipo: "nota_indicador", id: nota.notaId });
+        } catch (error) {
+          if (error?.code === "conflicto") {
+            registrarPendiente({
+              uid, tipo: "nota_indicador", id: nota.notaId, datos: nota, estado: "conflicto", conflicto: error.conflicto, base: baseNubeRef.current[nota.notaId],
+              descripcion: describirNotaPendiente(nota, nombresEstudiantesRef.current, subidaSesionRef.current.nombreCurso),
+            });
+            delete notasPendientesRef.current[nota.notaId];
+          }
+          throw error;
+        }
+      };
+      const { bloqueadas } = await subirNotasIndicador(lote, { lecturaNotas: lecturaNotasHiloRef.current, guardar: subirUna });
       if (bloqueadas) throw new Error("no se pudieron leer las notas por indicador: no se suben para no pisar lo que hay en la nube");
-      lote.forEach((nota) => {
-        delete notasPendientesRef.current[nota.notaId];
-        quitarPendiente({ uid, tipo: "nota_indicador", id: nota.notaId });
-      });
     }
     if (registroSucioRef.current) {
       if (!subidaSesionRef.current.puedeEscribirRegistro) {
