@@ -13,6 +13,7 @@
  */
 import { readFileSync } from "node:fs";
 import {
+  MOTIVO_SIN_CONEXION, MOTIVO_SIN_CONFIRMAR, TIEMPO_CONFIRMAR_PERFIL_MS,
   AVISO_CURSOS_EXISTENTES, avisoBienvenidaCursos, cursosParaAutocrear, destinoDelUsuario, estadoPerfilDesdeDocumento, estadoPerfilDesdeError,
 } from "../src/utils/estadoPerfil.js";
 
@@ -20,7 +21,7 @@ let pasos = 0, fallos = 0;
 const check = (n, fn) => { try { fn(); pasos += 1; console.log(`  ✓ ${n}`); } catch (e) { fallos += 1; console.log(`  ✗ ${n}: ${e.message}`); } };
 const igual = (a, b, m) => { if (JSON.stringify(a) !== JSON.stringify(b)) throw new Error(`${m}\n      esperado: ${JSON.stringify(b)}\n      obtenido: ${JSON.stringify(a)}`); };
 const verdad = (v, m) => { if (!v) throw new Error(m); };
-const snap = (datos) => ({ exists: () => datos !== null, data: () => datos ?? undefined });
+const snap = (datos, fromCache = false) => ({ exists: () => datos !== null, data: () => datos ?? undefined, metadata: { fromCache } });
 const fuente = (ruta) => readFileSync(new URL(`../src/${ruta}`, import.meta.url), "utf8");
 
 console.log("\nPerfil al entrar (D2)\n");
@@ -40,6 +41,17 @@ check("fallo de lectura → «error» con su motivo (NO «sin_perfil»)", () => 
   igual(estadoPerfilDesdeError(undefined).estado, "error", "sin objeto");
 });
 
+check("sin conexión: «no existe» sacado de la caché NO es «sin_perfil»: se espera al servidor (cargando)", () => {
+  igual(estadoPerfilDesdeDocumento(snap(null, true)), { estado: "cargando", completo: false, motivo: MOTIVO_SIN_CONFIRMAR }, "caché");
+  igual(destinoDelUsuario({ user: { uid: "a" }, perfilEstado: "cargando", perfilCompleto: false }), "cargando", "no va a la bienvenida");
+  igual(estadoPerfilDesdeDocumento(snap(null, false)).estado, "sin_perfil", "del servidor sí es «sin perfil»");
+  igual(estadoPerfilDesdeDocumento(snap({ perfilInstitucionalCompleto: true }, true)), { estado: "listo", completo: true, motivo: "" }, "existe en la caché: sirve");
+});
+check("sin conexión: si el servidor no confirma a tiempo, error con «Reintentar» (no bienvenida)", () => {
+  verdad(TIEMPO_CONFIRMAR_PERFIL_MS > 0 && TIEMPO_CONFIRMAR_PERFIL_MS <= 15000, `tiempo ${TIEMPO_CONFIRMAR_PERFIL_MS}`);
+  verdad(/sin conexión/.test(MOTIVO_SIN_CONEXION), MOTIVO_SIN_CONEXION);
+  igual(destinoDelUsuario({ user: { uid: "a" }, perfilEstado: "error", perfilCompleto: false }), "error", "pantalla de error");
+});
 check("destino: error → pantalla de error; nunca la bienvenida", () => {
   igual(destinoDelUsuario({ user: { uid: "a" }, perfilEstado: "error", perfilCompleto: false }), "error", "error");
 });
@@ -81,6 +93,18 @@ check("AuthContext: el error del onSnapshot pone «error», no «sin_perfil»", 
   const bloque = t.slice(i, t.indexOf("},", i));
   verdad(/estadoPerfilDesdeError\(err\)/.test(bloque) && /setPerfilEstado\(estado\.estado\)/.test(bloque), bloque);
   verdad(/reintentarPerfil/.test(t) && /intentoPerfil/.test(t), "falta «Reintentar»");
+});
+check("AuthContext: el snapshot sin confirmar no toca el perfil ni la suscripción, espera y pasa a error; el siguiente lo cancela", () => {
+  const t = fuente("context/AuthContext.jsx");
+  const i = t.indexOf("if (estado.motivo === MOTIVO_SIN_CONFIRMAR) {");
+  verdad(i > 0, "no distingue el snapshot sin confirmar");
+  const bloque = t.slice(i, t.indexOf("dejarDeEsperar()\n", i));
+  verdad(/setTimeout\(/.test(bloque) && /TIEMPO_CONFIRMAR_PERFIL_MS/.test(bloque), "sin tiempo de espera");
+  verdad(/setPerfilEstado\('error'\)/.test(bloque) && /setMotivoPerfil\(MOTIVO_SIN_CONEXION\)/.test(bloque), "no pasa a error");
+  verdad(/\n\s*return\n/.test(bloque), "no sale antes de tocar el perfil");
+  verdad(t.indexOf("checkAndSyncExpiration(uid, datos)") > i + bloque.length, "la suscripción se revisa con un documento sin confirmar");
+  verdad((t.match(/dejarDeEsperar\(\)/g) || []).length >= 3, "no se cancela la espera (snapshot, error, limpieza)");
+  verdad(/return \(\) => \{ dejarDeEsperar\(\); unsubFirestore\(\) \}/.test(t), "la limpieza no cancela la espera");
 });
 check("Router: con perfil en error enseña la pantalla de error (con «Reintentar» y «Cerrar sesión»)", () => {
   const t = fuente("main.jsx");
