@@ -88,7 +88,7 @@ export default function AdminSidebar({ pagina, setPagina }) {
       </nav>
 
       <div className="admin-sidebar-footer">
-        v1.0 · DocenteOS MINERD
+        v1.0 · DocenteOS
       </div>
     </aside>
   )
