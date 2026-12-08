@@ -10,9 +10,13 @@
 process.env.TZ = "UTC"; // el equipo en UTC: lo peor posible para un «hoy» mal calculado
 import { readFileSync } from "node:fs";
 
-const { diaSemanaRD, fechaRD } = await import("../src/utils/fechaRD.js");
+const { diaRDDe, diaSemanaRD, fechaRD } = await import("../src/utils/fechaRD.js");
 const { proximaEntregaReportes } = await import("../src/data/calendarioEscolarMINERD.js");
 const { indicePeriodoActual } = await import("../src/utils/periodoActual.js");
+const { detalleDesdeIndicadores } = await import("../src/utils/resumenCalificaciones.js");
+const { periodoDeFecha } = await import("../src/services/informesSeguimiento.js");
+const { fechaDia } = await import("../src/services/seguimientoEstudiante.js");
+const { fechaCorta } = await import("../src/utils/desgloseNota.js");
 
 let pasos = 0, fallos = 0;
 const check = (n, fn) => { try { fn(); pasos += 1; console.log(`  ✓ ${n}`); } catch (e) { fallos += 1; console.log(`  ✗ ${n}: ${e.message}`); } };
@@ -80,6 +84,40 @@ check("la ficha abre en el período en curso (antes, fijo en P3)", () => {
   const t = fuente("pages/EstudianteDetallePage.jsx");
   assert(/useState\(\(\) => indicePeriodoActual\(estudiante\?\.nivel \|\| "", fechaRD\(\)\)\)/.test(t), "no usa indicePeriodoActual");
   assert(!/const \[periodoActual, setPeriodoActual\] = useState\(2\)/.test(t), "sigue fijo en P3");
+});
+
+console.log("\nPeríodo de una nota o evidencia ya guardada (fecha en UTC, leída en hora de RD)\n");
+
+// Así se guarda hoy (toISOString): el viernes 30 de oct a las 9:00 p. m. de RD
+const NOTA_9PM = "2026-10-31T01:00:00.000Z";
+check("diaRDDe: el día de RD de cada forma de fecha guardada", () => {
+  assert(diaRDDe(NOTA_9PM) === "2026-10-30", `UTC: ${diaRDDe(NOTA_9PM)}`);
+  assert(diaRDDe("2026-10-30T21:00:00-04:00") === "2026-10-30", "con zona -04:00");
+  assert(diaRDDe("2026-10-30") === "2026-10-30", "solo día");
+  assert(diaRDDe("2026-10-30T21:00:00") === "2026-10-30", "hora sin zona");
+  assert(diaRDDe({ toDate: () => new RealDate(NOTA_9PM) }) === "2026-10-30", "Timestamp");
+  assert(diaRDDe(new RealDate(NOTA_9PM)) === "2026-10-30", "Date");
+  assert(diaRDDe("") === "" && diaRDDe(null) === "" && diaRDDe("ayer") === "", "vacíos");
+});
+check("una nota del último día del P1 a las 9:00 p. m. queda en el P1 del Registro (antes, P2)", () => {
+  const competencias = [{ id: "C1", indicadoresLogro: [{ id: "I1" }] }];
+  const aspectos = [{ aspectoId: "a1", indicadorId: "I1", estado: "activo", puntajeMaximo: 10 }];
+  const instrumentos = [{ id: "ins1", valorMaximo: 100, ponderacion: 100, aspectoRegistroIds: ["a1"] }];
+  const notas = [{ aspectoId: "a1", estudianteId: "e1", valorObtenido: 8 }];
+  const resultado = (fechaEvaluacion) => [{ resultadoId: "r1", instrumentoId: "ins1", estudianteId: "e1", estado: "evaluado", puntajeObtenido: 80, puntajeMaximo: 100, fechaEvaluacion }];
+  const celdas = (f) => Object.keys(detalleDesdeIndicadores({ competencias, aspectos, instrumentos, notas, resultados: resultado(f), ids: ["e1"], nivel: "Secundaria" }).celdas);
+  assert(JSON.stringify(celdas(NOTA_9PM)) === JSON.stringify(["0|0"]), `9 p. m.: ${celdas(NOTA_9PM)}`);
+  assert(JSON.stringify(celdas("2026-11-02T14:00:00.000Z")) === JSON.stringify(["0|1"]), "lunes 2 de nov → P2");
+});
+check("la misma nota cuenta en el P1 del informe de coordinación y la evidencia sale el 30 en la ficha", () => {
+  assert(periodoDeFecha("Secundaria", NOTA_9PM) === 1, `informe: P${periodoDeFecha("Secundaria", NOTA_9PM)}`);
+  assert(fechaDia(NOTA_9PM) === "2026-10-30", `ficha: ${fechaDia(NOTA_9PM)}`);
+  assert(fechaCorta(NOTA_9PM) === "30 oct 2026", `desglose: ${fechaCorta(NOTA_9PM)}`);
+});
+check("no cambia ningún dato guardado: al guardar se sigue escribiendo el instante ISO", () => {
+  assert(/fechaEvaluacion = new Date\(\)\.toISOString\(\)/.test(fuente("services/hiloPedagogico.js")), "hiloPedagogico");
+  assert(/fechaEvaluacion = new Date\(\)\.toISOString\(\)/.test(fuente("services/instrumentosService.js")), "instrumentosService");
+  assert(/diaRDDe\(r\?\.fechaEvaluacion\)/.test(fuente("utils/resumenCalificaciones.js")), "el Registro no lee con diaRDDe");
 });
 
 console.log(`\nFecha de RD: ${pasos} pasos, ${fallos} fallos`);
