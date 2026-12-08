@@ -46,6 +46,8 @@ function estimateCost(model, tokensIn, tokensOut) {
  * @param {boolean} [opts.fromCache]    - Si la respuesta vino del cache
  * @param {string|null} [opts.error]    - Mensaje de error si falló
  * @param {Object|null} [opts.cupo]     - { planId, clave } del plan (Etapa E), si lo hay
+ * @param {string|null} [opts.modeloRetirado] - Modelo de config/ia-gateway que ya está
+ *   retirado; el gateway usó `model` en su lugar (cabecera X-AI-Model-Retirado)
  */
 export async function logUsage({
   module,
@@ -59,6 +61,7 @@ export async function logUsage({
   error     = null,
   stopReason = null, // motivo de parada del proveedor (max_tokens/length/end_turn…)
   cupo      = null, // Etapa E: { planId, clave } del plan que hizo la llamada
+  modeloRetirado = null,
 }) {
   try {
     const uid = getAuth().currentUser?.uid || null;
@@ -78,6 +81,8 @@ export async function logUsage({
       stopReason:      stopReason || null,
       error:           error || null,
       ...camposCupo(cupo),
+      // Solo cuando pasa: el admin pidió un modelo retirado y se usó el de por defecto
+      ...(modeloRetirado ? { modeloRetirado: String(modeloRetirado) } : {}),
     });
   } catch {
     // logging no-fatal — nunca romper la experiencia de usuario

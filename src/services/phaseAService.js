@@ -376,6 +376,7 @@ async function callGatewayCollect(
 
   const usedProvider = response.headers.get('X-AI-Provider') || 'desconocido';
   const usedModel    = response.headers.get('X-AI-Model')    || 'desconocido';
+  const modeloRetirado = response.headers.get('X-AI-Model-Retirado') || null;
 
   const reader  = response.body.getReader();
   const decoder = new TextDecoder();
@@ -403,7 +404,7 @@ async function callGatewayCollect(
     }
   }
 
-  return { text, provider: usedProvider, model: usedModel, usage, stopReason };
+  return { text, provider: usedProvider, model: usedModel, usage, stopReason, modeloRetirado };
 }
 
 // ─── Puente para la Guía del Maestro ──────────────────────────────────────────
@@ -2003,7 +2004,7 @@ async function generateWeekBatch(spec, semanaNum, startDia, count, durMin, numSe
       lastRaw = '';
       lastProvider = providerIntento || 'desconocido';
       lastModel = 'desconocido';
-      const { text: raw, provider, model, usage, stopReason } = await callGatewayCollect(
+      const { text: raw, provider, model, usage, stopReason, modeloRetirado } = await callGatewayCollect(
         prompt,
         systemFaseA,
         maxTokens,
@@ -2031,6 +2032,7 @@ async function generateWeekBatch(spec, semanaNum, startDia, count, durMin, numSe
         exact: Boolean(usage),
         stopReason: stopReason || null,
         cupo: spec.cupoGeneracion,
+        modeloRetirado,
       });
 
       const result = extraerJSON(raw, stopReason);
