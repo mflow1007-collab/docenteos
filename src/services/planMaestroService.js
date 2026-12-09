@@ -36,6 +36,13 @@ import {
 const CATEGORIAS_CONTENIDO = ["vocabulario", "gramatica", "expresiones", "funcionales"];
 
 const error = (msg) => new Error(`Plan maestro: ${msg}`);
+
+// Una clase trabaja de 1 a 3 indicadores (regla R1 de la Fase A, phaseAService.js) y las
+// clases de una fase deben trabajar TODOS los indicadores de esa fase (validarFaseCompleta,
+// redaccionFaseService.js). Una fase con más de 3 × sus clases no se puede redactar: se frena
+// aquí, antes de llamar a la IA. Mismo tope que TOPE_INDICADORES_POR_CLASE (mapaClasesService).
+export const MAX_INDICADORES_POR_CLASE = 3;
+const plural = (n, uno, varios) => `${n} ${n === 1 ? uno : varios}`;
 const esEnteroPositivo = (n) => Number.isInteger(n) && n > 0;
 
 // "Visión compartida" + "Análisis de saberes previos." → "Visión compartida y
@@ -385,6 +392,15 @@ export const construirPlanMaestro = ({
     if (f < 0) throw error(`ninguna fase de "${datosEstrategia.nombre}" trabaja la acción "${ind.accion}" del indicador ${ind.id}.`);
     indicadoresPorFase[f].push(ind);
   });
+  const excedida = fases.findIndex((_, i) => indicadoresPorFase[i].length > MAX_INDICADORES_POR_CLASE * sesiones[i]);
+  if (excedida >= 0) {
+    const n = indicadoresPorFase[excedida].length;
+    const s = sesiones[excedida];
+    const sobran = n - MAX_INDICADORES_POR_CLASE * s;
+    throw error(`la fase ${excedida + 1} («${fases[excedida].nombre}») tiene ${plural(n, "indicador", "indicadores")} y ${plural(s, "clase", "clases")}; `
+      + `cada clase trabaja como máximo ${MAX_INDICADORES_POR_CLASE}. Quita ${plural(sobran, "indicador", "indicadores")} de esa fase `
+      + `(${indicadoresPorFase[excedida].map((i) => i.id).join(", ")}) o amplía la unidad con más semanas o días de clase.`);
+  }
 
   const conContenido = fases.map((f) => f.roles.some((r) => ROLES_CON_CONTENIDO.includes(r)));
   const numFasesContenido = conContenido.filter(Boolean).length;
