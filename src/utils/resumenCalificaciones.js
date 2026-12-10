@@ -5,6 +5,7 @@
  */
 import { aplicarNotaEnCelda, consolidarNotaAspecto, parteDelIndicador } from "../services/hiloPedagogico.js";
 import { proximaEntregaReportes } from "../data/calendarioEscolarMINERD.js";
+import { diaRDDe } from "./fechaRD.js";
 
 
 export function crearNotasVacias(cantidadCompetencias = 4) {
@@ -277,7 +278,8 @@ export function detalleDesdeIndicadores({
     return "sin_resultado";
   };
   const periodoDe = (r) => {
-    const fecha = String(r?.fechaEvaluacion || "").slice(0, 10);
+    // Día en hora de RD al LEER: también vale para los resultados ya guardados en UTC
+    const fecha = diaRDDe(r?.fechaEvaluacion);
     const corte = fecha ? proximaEntregaReportes(nivel, fecha) : null;
     const n = Number(String(corte?.periodo || "").replace(/\D/g, ""));
     return n >= 1 && n <= 4 ? n - 1 : null;
