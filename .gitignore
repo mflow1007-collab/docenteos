@@ -49,5 +49,6 @@ docs/recursos/REFERENTE_*.txt
 scripts/auditoria-*.mjs
 scripts/copia-mis-datos.mjs
 scripts/simulacion-*.mjs
+scripts/limpiar-curso-huerfano.mjs
 # Copias de seguridad de datos (con nombres de estudiantes), por si se guardan aquí
 DocenteOS-copias/
