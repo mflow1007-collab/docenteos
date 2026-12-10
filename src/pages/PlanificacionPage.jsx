@@ -141,7 +141,7 @@ export default function PlanificacionPage({
   const {
     unidadDatos, setUnidadDatos,
     unidad, setUnidad,
-    planCargadoId, cargarUnidadGuardada, manejarRevisarFase,
+    planCargadoId, cargarUnidadGuardada, manejarRevisarFase, manejarRegenerarFase, regeneracionFase,
     cargandoUnidad, guardandoUnidad, mensajeUnidad, setMensajeUnidad,
     manejarGenerarUnidad, manejarGenerarUnidadForzado, manejarGenerarUnidadConfirmandoTema,
     manejarGuardarUnidad, manejarDescargarUnidad,
@@ -2056,6 +2056,8 @@ Las actividades están planificadas para ${minClase} min. Adapta para clases de 
               onAplicarAcciones={manejarAplicarAcciones}
               onEditarUnidad={setUnidad}
               onRevisarFase={manejarRevisarFase}
+              onRegenerarFase={manejarRegenerarFase}
+              regeneracionFase={regeneracionFase}
               esUnidadGuardada={Boolean(planCargadoId)}
               guardando={guardandoUnidad}
               mensaje={mensajeUnidad}

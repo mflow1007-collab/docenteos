@@ -20,7 +20,7 @@ const textoSeguro = (value) => {
   ].map(textoSeguro).filter(Boolean).join(" · ");
 };
 
-export default function ResultadoUnidadAprendizaje({ unidad, onGuardar, onDescargar, onVer, onVerGuia, onRegenerarGuia, onNueva, onAplicarAcciones, onEditarUnidad, onRevisarFase, esUnidadGuardada = false, guardando, mensaje, onIrAModoAula }) {
+export default function ResultadoUnidadAprendizaje({ unidad, onGuardar, onDescargar, onVer, onVerGuia, onRegenerarGuia, onNueva, onAplicarAcciones, onEditarUnidad, onRevisarFase, onRegenerarFase, regeneracionFase = null, esUnidadGuardada = false, guardando, mensaje, onIrAModoAula }) {
   const [mostrarAuditoria, setMostrarAuditoria] = useState(false);
   // Modo edición (Bloque 1): permite al docente elegir qué indicadores trabaja
   // el plan. Los cambios se elevan al padre vía onEditarUnidad para persistirlos.
@@ -571,6 +571,34 @@ export default function ResultadoUnidadAprendizaje({ unidad, onGuardar, onDescar
                     Ya la revisé
                   </button>
                 )}
+                {onRegenerarFase && (() => {
+                  const estado = String(regeneracionFase?.fase) === String(fase.numero) ? regeneracionFase : null;
+                  const trabajando = estado?.estado === "trabajando";
+                  return (
+                    <>
+                      <button type="button" className="btn-secondary" style={{ marginLeft: 8 }}
+                        disabled={trabajando || Boolean(regeneracionFase?.estado === "trabajando")}
+                        onClick={() => onRegenerarFase(fase.numero)}>
+                        {trabajando ? "⏳ Regenerando…" : "🔁 Regenerar esta fase"}
+                      </button>
+                      {estado && ["bloqueada", "no_disponible", "error"].includes(estado.estado) && (
+                        <div role="status" data-regeneracion={estado.estado} style={{ marginTop: 6, fontWeight: 600 }}>
+                          {estado.estado === "error" ? "❌ No se pudo regenerar: " : "🚫 "}{estado.motivo}
+                        </div>
+                      )}
+                      {estado?.estado === "credito" && (
+                        <div role="status" data-regeneracion="credito" style={{ marginTop: 6 }}>
+                          {estado.motivo}{" "}
+                          {Number(estado.creditos) > 0 && (
+                            <button type="button" className="btn-secondary" onClick={() => onRegenerarFase(fase.numero, { usarCredito: true })}>
+                              Usar 1 crédito
+                            </button>
+                          )}
+                        </div>
+                      )}
+                    </>
+                  );
+                })()}
               </div>
             )
           )}

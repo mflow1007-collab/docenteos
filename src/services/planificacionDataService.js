@@ -26,7 +26,7 @@ import { getCurricularContentForUnit } from "./bancoConocimientoService.js";
 import { construirCapaCurricular, normalizarTexto, puntuarCursoParaPlan, UMBRAL_CURSO_PLAN } from "./hiloPedagogico.js";
 import { construirCopiaDePlan, cursoIdDePlan } from "./planCurso.js";
 import { generarAspectosRegistroDesdePlanificacion } from "./registroService.js";
-import { crearInstrumentosPlaneadosDesdePlan } from "./instrumentosService.js";
+import { crearInstrumentosPlaneadosDesdePlan, obtenerResultadosPorPlanificacion } from "./instrumentosService.js";
 import { guardarActividadesDePlan } from "./actividadesService.js";
 import { cosecharSecuenciaDeUnidad } from "./bancoAprendizajeService.js";
 import { cosecharActividadesDeUnidad } from "./cosechaActividadesService.js";
@@ -295,6 +295,24 @@ export const actualizarUnidadGuardada = async (planificacionId, unidad) => {
     capaCurricular: fusionarCapaConservando(capaGuardada, capaNueva),
     ...(meta.tema || meta.titulo ? { tema: meta.tema || meta.titulo } : {}),
   });
+};
+
+/**
+ * Lo que decide si una fase de una unidad GUARDADA se puede regenerar: su capa
+ * curricular (claseId), las clases dadas del curso y los resultados de instrumentos.
+ */
+export const datosBloqueoRegeneracion = async (planificacionId) => {
+  if (!planificacionId || !db || !auth?.currentUser) return { capa: null, clasesDadas: [], resultados: [] };
+  const snap = await getDoc(doc(db, "planificaciones", String(planificacionId)));
+  const capa = snap.exists() ? snap.data()?.capaCurricular || null : null;
+  const cursoId = capa?.cursoId || (snap.exists() ? snap.data()?.cursoId : "") || "";
+  let clasesDadas = [];
+  if (cursoId) {
+    const curso = await getDoc(doc(db, "usuarios", auth.currentUser.uid, "cursos", String(cursoId)));
+    clasesDadas = curso.exists() && Array.isArray(curso.data()?.clasesDadas) ? curso.data().clasesDadas : [];
+  }
+  const resultados = await obtenerResultadosPorPlanificacion(planificacionId);
+  return { capa, clasesDadas, resultados };
 };
 
 /**

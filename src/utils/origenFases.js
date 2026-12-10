@@ -69,3 +69,31 @@ export const claseEsDeBase = (clase = {}, contenido = null) => {
   if (!Number.isFinite(numero)) return false;
   return fasesDeBaseCurricular(contenido).some((f) => f.clases.includes(numero));
 };
+
+/**
+ * ¿Se puede regenerar esta fase? No, si alguna de sus clases ya se dio (curso.clasesDadas)
+ * o tiene instrumentos APLICADOS (resultados en instrumentoResultados): regenerar cambiaría
+ * una clase que ya existe en el aula o en el registro. Los instrumentos solo planeados
+ * (los crea el guardado para cada clase) no bloquean. PURO.
+ * @returns {{ bloqueada: boolean, motivo: string, clases: number[] }}
+ */
+export const bloqueoRegenerarFase = ({ unidad = {}, numeroFase, capa = null, planId = "", clasesDadas = [], resultados = [] } = {}) => {
+  const fase = (unidad.fasesSemanales || []).find((f) => txt(f?.numero) === txt(numeroFase));
+  const numeros = (fase?.dias || []).map((d) => Number(d?.numeroGlobal ?? d?.numero)).filter(Number.isFinite);
+  const porNumero = new Map((capa?.clases || []).map((c) => [Number(c.numeroClase), String(c.claseId || "")]));
+  const ids = new Map(numeros.map((n) => [porNumero.get(n), n]).filter(([id]) => id));
+  const plan = txt(planId);
+  const dadas = [...new Set((clasesDadas || [])
+    .filter((c) => (!plan || txt(c?.planId) === plan) && ids.has(String(c?.claseId || "")))
+    .map((c) => ids.get(String(c.claseId))))].sort((a, b) => a - b);
+  if (dadas.length) {
+    return { bloqueada: true, clases: dadas, motivo: `No se puede regenerar: ${dadas.length === 1 ? `la clase ${dadas[0]} ya se dio` : `las clases ${dadas.join(", ")} ya se dieron`} en el aula.` };
+  }
+  const conResultados = [...new Set((resultados || [])
+    .filter((r) => (!plan || txt(r?.planificacionId) === plan) && ids.has(String(r?.claseId || "")))
+    .map((r) => ids.get(String(r.claseId))))].sort((a, b) => a - b);
+  if (conResultados.length) {
+    return { bloqueada: true, clases: conResultados, motivo: `No se puede regenerar: ${conResultados.length === 1 ? `la clase ${conResultados[0]} tiene` : `las clases ${conResultados.join(", ")} tienen`} instrumentos aplicados.` };
+  }
+  return { bloqueada: false, clases: [], motivo: "" };
+};
