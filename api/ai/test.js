@@ -2,11 +2,12 @@
  * AI Gateway — Prueba de conexión por proveedor
  * POST /api/ai/test  { provider: "openai" | "abacus" | "anthropic", model?: string }
  *
- * Hace una llamada mínima (max_tokens=5) para verificar que la API key
+ * Hace una llamada mínima (5 tokens de salida) para verificar que la API key
  * funciona correctamente. Nunca expone errores técnicos al usuario.
  */
 
 import { verificarAdmin } from "../_firebaseAuth.js";
+import { parametroTokensSalida } from "../_tokensSalida.js";
 
 export const config = { runtime: "edge" };
 
@@ -143,7 +144,8 @@ export default async function handler(request) {
         },
         body: JSON.stringify({
           model,
-          max_tokens: 5,
+          // OpenAI: max_completion_tokens (sus modelos nuevos rechazan max_tokens); el resto, max_tokens
+          ...parametroTokensSalida(cfg.baseURL, 5),
           messages: [{ role: "user", content: "Responde solo: OK" }],
         }),
         signal: AbortSignal.timeout(15_000),

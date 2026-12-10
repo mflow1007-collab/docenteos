@@ -33,6 +33,7 @@
 export const config = { runtime: "edge" };
 
 import { verifyFirebaseToken, isAdminUser } from "../_firebaseAuth.js";
+import { OPENAI_BASE_URL, parametroTokensSalida } from "../_tokensSalida.js";
 
 // ─── Fix auditoría 2026-07-04: control de módulos y tokens en el servidor ────
 // La restricción "solo admin" del convertidor PDF→JSON era solo de UI:
@@ -57,7 +58,7 @@ const DEFAULT_MODELS = {
 const PROVEEDORES_VISION = ["anthropic", "openai"];
 
 const PROVIDER_BASE_URLS = {
-  openai:  "https://api.openai.com/v1",
+  openai:  OPENAI_BASE_URL,
   abacus:  process.env.ABACUS_BASE_URL || "https://routellm.abacus.ai/v1",
   nvidia:  "https://integrate.api.nvidia.com/v1",
   // Endpoint OpenAI-compatible oficial de Google AI Studio
@@ -381,7 +382,8 @@ async function callOpenAICompatible(apiKey, baseURL, { system, prompt, maxTokens
     },
     body: JSON.stringify({
       model,
-      max_tokens: maxTokens || 4096,
+      // OpenAI: max_completion_tokens (sus modelos nuevos rechazan max_tokens); el resto, max_tokens
+      ...parametroTokensSalida(baseURL, maxTokens || 4096),
       stream: true,
       // Usage REAL en el último chunk del stream (tokens exactos facturables).
       // Solo en endpoints que lo soportan documentadamente — los demás
