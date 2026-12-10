@@ -43,3 +43,11 @@ backups/
 
 # Textos completos de documentos oficiales (redistribución) — solo locales
 docs/recursos/REFERENTE_*.txt
+
+# Scripts internos que nunca se suben: leen producción (auditoría), copian datos
+# reales del docente o alimentan el arnés de simulación. Viven solo en local.
+scripts/auditoria-*.mjs
+scripts/copia-mis-datos.mjs
+scripts/simulacion-*.mjs
+# Copias de seguridad de datos (con nombres de estudiantes), por si se guardan aquí
+DocenteOS-copias/
