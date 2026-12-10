@@ -36,6 +36,7 @@ import { htmlDeInstrumento, idsInstrumentoAula, separarLegado, vistaDeInstrument
 import ActividadesUnidadPanel from '../components/ActividadesUnidadPanel.jsx'
 import { formatearUnidadHTML, formatearGuiaMaestroHTML } from '../services/unidadAprendizajeService.js'
 import { generarGuiaMaestro } from '../services/guiaMaestroService.js'
+import { claseEsDeBase } from '../utils/origenFases.js'
 
 // La Guía del Maestro (texto modelo, OJO DOCENTE por estructura) es propia de
 // idiomas; su botón solo se ofrece cuando el área/asignatura es lengua extranjera.
@@ -131,6 +132,7 @@ function normalizarClase(contenido) {
           intencionPedagogica: dia.intencionPedagogica || '',
           criteriosExito:     toStrArr(dia.criteriosExito),
           momentos:           (dia.momentos || []).map(normalizarMomento),
+          ...(dia.origen ? { origen: dia.origen } : {}),
         })
       })
     })
@@ -2239,6 +2241,16 @@ export default function ModoAulaPage({ cursos = [], cursoActivo = null, onIrA, o
           {avisoClase.motivo === 'adelantada' && onClaseDada && (
             <button type="button" className="hs-enlace" onClick={desmarcarClaseSaltada}>No la di: volver a ella</button>
           )}
+        </div>
+      )}
+
+      {/* Clase armada desde la base curricular: la IA no la redactó (origenFases.js) */}
+      {diaActivo && claseEsDeBase({ origen: diaActivo.origen, numeroClase: diaActivo.diaNum ?? diaActivo.numeroGlobal }, planActivo?.contenido) && (
+        <div role="note" data-origen-clase="base_curricular" style={{
+          marginBottom:12, padding:'10px 14px', background:'#fff7ed', border:'1px solid #fdba74',
+          borderRadius:12, color:'#9a3412', fontSize:13, fontWeight:700,
+        }}>
+          ⚠️ Sin IA: DocenteOS armó esta clase desde la malla oficial porque la IA no la redactó. Revísala antes de darla.
         </div>
       )}
 

@@ -8,6 +8,7 @@ import { useState } from "react";
 import AuditoriaModal from "./AuditoriaModal.jsx";
 import { auth } from "../firebase";
 import { esUsuarioDocenteOS } from "../utils/permisos.js";
+import { fasesDeBaseCurricular, fasesDeBaseSinRevisar, marcarFaseRevisada } from "../utils/origenFases.js";
 
 const textoSeguro = (value) => {
   if (typeof value === "string" || typeof value === "number") return String(value).trim();
@@ -207,7 +208,11 @@ export default function ResultadoUnidadAprendizaje({ unidad, onGuardar, onDescar
       </label>
     );
   };
-  const fasesBaseCurricular = Array.isArray(unidad.fasesBaseCurricular) ? unidad.fasesBaseCurricular : [];
+  // Fases que la IA no redactó (base curricular): el aviso de arriba solo cuenta las que
+  // el docente aún no marcó como revisadas; cada fase lleva además su propio aviso.
+  const fasesBaseCurricular = fasesDeBaseSinRevisar(unidad);
+  const numerosFasesBase = new Set(fasesDeBaseCurricular(unidad).map((f) => String(f.numero)));
+  const revisadasBase = new Set(fasesDeBaseCurricular(unidad).filter((f) => f.revisada).map((f) => String(f.numero)));
   // Los avisos de redacción (regla 4.4) son ajustes de la generación que el
   // docente no puede aplicar: solo los ve el administrador. Las unidades
   // anteriores los traen dentro de «advertencias».
@@ -246,8 +251,8 @@ export default function ResultadoUnidadAprendizaje({ unidad, onGuardar, onDescar
           Revísalas y edítalas antes de usarlas en clase:
           <ul style={{ margin: "6px 0 0", paddingLeft: 18 }}>
             {fasesBaseCurricular.map((f, i) => (
-              <li key={`${f.semana}-${f.fase}-${i}`}>
-                Semana {f.semana} · Fase {f.fase}{f.nombre ? ` (${f.nombre})` : ""}
+              <li key={`${f.numero}-${i}`}>
+                Fase {f.numero}{f.nombre ? ` (${f.nombre})` : ""}
                 {f.contingenciaSinIA ? " — créditos de IA agotados" : ""}
               </li>
             ))}
@@ -545,6 +550,23 @@ export default function ResultadoUnidadAprendizaje({ unidad, onGuardar, onDescar
           <div className="ua-fase-header">
             FASE {fase.numero} — {fase.nombre}
           </div>
+          {numerosFasesBase.has(String(fase.numero)) && (
+            revisadasBase.has(String(fase.numero)) ? (
+              <div className="mensaje info" data-origen-fase="base_curricular" style={{ margin: "6px 0" }}>
+                ✓ Fase armada desde la malla oficial (sin IA) · revisada por el docente.
+              </div>
+            ) : (
+              <div className="mensaje warning" role="note" data-origen-fase="base_curricular" style={{ margin: "6px 0" }}>
+                ⚠️ <strong>Esta fase no la redactó la IA:</strong> revísala o regenérala.{" "}
+                {onEditarUnidad && (
+                  <button type="button" className="btn-secondary" style={{ marginLeft: 8 }}
+                    onClick={() => onEditarUnidad(marcarFaseRevisada(unidad, fase.numero))}>
+                    Ya la revisé
+                  </button>
+                )}
+              </div>
+            )
+          )}
           <div className="ua-estrategia-band">
             <strong>Estrategia de enseñanza y de aprendizaje:</strong> {fase.estrategia}
           </div>

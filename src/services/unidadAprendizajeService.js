@@ -5263,8 +5263,21 @@ const _generarFasesConIA = async (
     }
     productoFinalNombreActual = specFase.productoFinalNombre || weekPlan.productoFinalNombre || productoFinalNombreActual;
 
+    // Origen de la fase y de sus clases, GUARDADO en la unidad (antes solo vivía en
+    // _origenComposicion, que se perdía al guardar): la vista y Modo Aula lo muestran.
+    const origenTipo = weekPlan._origenComposicion === "base_curricular" ? "base_curricular" : "ia";
+    const entradaBase = origenTipo === "base_curricular"
+      ? fasesBaseCurricular.find((b) => String(b.fase) === String(fase.numero) && String(b.semana) === String(semanaGeneracion))
+      : null;
+    fase.origen = {
+      tipo: origenTipo,
+      generadaEn: new Date().toISOString(),
+      ...(entradaBase ? { motivo: entradaBase.motivo || "" } : {}),
+    };
+
     weekPlan.clases.slice(0, numClases).forEach((aiClase, i) => {
       const dia = fase.dias[i];
+      dia.origen = origenTipo;
       if (!dia) {
         throw new Error(`R3: clase IA ${i + 1} de la semana ${fase.numero} sin día calendario correspondiente`);
       }
