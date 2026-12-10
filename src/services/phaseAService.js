@@ -724,8 +724,26 @@ const _normTextoFoco = (s) => String(s || '')
   .trim();
 
 // "Presente simple para hablar sobre rutinas (I wake up…)" → "Presente simple"
+// Corta en « para », «(», «:», «;» o «·» (como nombreCortoEstructuraLocal de
+// unidadAprendizajeService): las mallas de Francés escriben «Etiqueta: ejemplo.»
+// («Afirmativas: Anne parle espagnol.») y antes el nombre se quedaba con el ejemplo,
+// así que el validador del foco exigía copiar el ejemplo de la malla palabra por palabra.
 export const nombreCortoEstructura = (estructura) =>
-  String(estructura || '').split(/\s+para\s+|\(/)[0].replace(/[:.]+$/, '').trim();
+  String(estructura || '').split(/\s+para\s+|\s*[·:;(]/)[0].replace(/[.,;:\s]+$/, '').trim();
+
+// Comparación del foco sin puntuación ni apóstrofos («ne/n’ ... pas» = «ne n pas»).
+const _claveFoco = (s) => _normTextoFoco(s).replace(/[^a-z0-9]+/g, ' ').trim();
+
+/** Nombres de estructura del bloque que cuentan para el foco (≥ 4 letras). PURO. */
+export const nombresFocoBloque = (focoGram = []) => focoGram.map(nombreCortoEstructura).filter((n) => n.length >= 4);
+
+/** ¿El foco lingüístico del día declara alguna estructura del bloque? PURO. */
+export const focoCorrespondeAlBloque = (focoLinguistico, focoGram = []) => {
+  const nombres = nombresFocoBloque(focoGram);
+  if (!nombres.length) return true;
+  const focoDia = _claveFoco(focoLinguistico);
+  return nombres.some((n) => _claveFoco(n) && focoDia.includes(_claveFoco(n)));
+};
 
 // ─── Producto nombrado, aportes, técnica CLT y evidencias evaluables ─────────
 
@@ -741,8 +759,8 @@ const PRODUCTO_GENERICO = [
 // ni antes de «é», y «menú» o «élèves» nunca coincidían (2026-11-02: una unidad
 // de 12 clases falló al final por R11 con «… Booklet — menú comentado…»).
 // booklet/álbum/livret/cuadernillo: el modo rápido sugiere «<título> Booklet».
-const PRODUCTO_FORMATO_RE = /(?<![\p{L}\p{N}])(gu[ií]a|guide|mapa|map|recorrido|tour|diario|journal|bolet[ií]n|bulletin|campa[nñ]a|campaign|men[uú]|menu|podcast|video|afiche|affiche|poster|mural|maqueta|modelo|model|revista|magazine|folleto|brochure|booklet|[aá]lbum|album|livret|cuadernillo|debate|programa|program|informe|report|presentaci[oó]n|pr[eé]sentation|exposici[oó]n|exhibition|obra|dramatizaci[oó]n|dramatization|manual|cat[aá]logo|catalog|circuito|prototipo)(?![\p{L}\p{N}])/iu;
-const PRODUCTO_AUDIENCIA_RE = /(?<![\p{L}\p{N}])(estudiantes?|students?|[ée]l[eè]ves?|familias?|families|comunidad|community|communaut[eé]|visitantes?|visitors?|curso|class|centro educativo|p[uú]blico|audience|viajeros?|travelers?|usuarios?|lectores?|oyentes?)(?![\p{L}\p{N}])/iu;
+const PRODUCTO_FORMATO_RE = /(?<![\p{L}\p{N}])(gu[ií]a|guide|mapa|map|recorrido|tour|diario|journal|bolet[ií]n|bulletin|campa[nñ]a|campaign|men[uú]|menu|podcast|video|afiche|affiche|poster|mural|maqueta|modelo|model|revista|magazine|folleto|brochure|booklet|[aá]lbum|album|livret|cuadernillo|debate|programa|program|informe|report|presentaci[oó]n|pr[eé]sentation|exposici[oó]n|exhibition|obra|dramatizaci[oó]n|dramatization|manual|cat[aá]logo|catalog|circuito|prototipo|galer[ií]a|galerie|gallery|fichas?|fiches?|carnet|dossier|recueil|expositions?|bandes?\s+dessin[ée]es?|c[oó]mics?|comic|blog|entrevistas?|interviews?|encuestas?|enqu[eê]tes?|sondages?|saynètes?|sketch|jeu\s+de\s+r[oô]le)(?![\p{L}\p{N}])/iu;
+const PRODUCTO_AUDIENCIA_RE = /(?<![\p{L}\p{N}])(estudiantes?|students?|[ée]l[eè]ves?|familias?|families|familles?|parents|camarades|comunidad|community|communaut[eé]|visitantes?|visitors?|curso|class|centro educativo|p[uú]blico|audience|viajeros?|travelers?|usuarios?|lectores?|oyentes?)(?![\p{L}\p{N}])/iu;
 const PRODUCTO_ESTRUCTURADO_RE = /^(.+?)\s+—\s+(.+?)\s+para\s+(.+?),\s+dirigida\s+a\s+(.+?);\s+socializaci[oó]n:\s+(.+?)\.?$/i;
 
 const PRODUCT_RULES_BY_TOPIC = [
@@ -1156,8 +1174,16 @@ export function validateBatch(data, durMin, count, focoGram = [], opts = {}) {
     }
     if (indicadoresPermitidos.size) {
       const inventados = codigosIndicadores.filter((codigo) => !indicadoresPermitidos.has(codigo));
-      if (inventados.length) {
+      // Sin ninguno precargado no hay clase que salvar: se rechaza como antes
+      if (inventados.length && inventados.length === codigosIndicadores.length) {
         throw new Error(`R1: clase ${idx + 1} usa indicadores no precargados (${inventados.join(', ')}). La IA no puede inventar currículo.`);
+      }
+      // Con alguno precargado (unidad 13, 2026-12-10): se quitan los que sobran y la
+      // fase lo avisa («se quitaron N indicadores fuera de la unidad»), en vez de
+      // mandar la fase entera a la base curricular.
+      if (inventados.length) {
+        clase.indicadoresTrabajados = clase.indicadoresTrabajados.filter((cod) => indicadoresPermitidos.has(normalizarCodigo(cod)));
+        clase.indicadoresQuitados = inventados;
       }
     }
     if (!textoNoVacio(clase.titulo)) {
@@ -1267,10 +1293,9 @@ export function validateBatch(data, durMin, count, focoGram = [], opts = {}) {
     // inventada. (Bloque introductorio sin foco o clase de apropiación → sin
     // restricción.)
     if (focoGram.length && !esApropiacion) {
-      const nombres = focoGram.map(nombreCortoEstructura).filter((n) => n.length >= 4);
+      const nombres = nombresFocoBloque(focoGram);
       if (nombres.length) {
-        const focoDia = _normTextoFoco(clase.focoLinguistico);
-        if (!nombres.some((n) => focoDia.includes(_normTextoFoco(n)))) {
+        if (!focoCorrespondeAlBloque(clase.focoLinguistico, focoGram)) {
           throw new Error(
             `Foco: clase ${idx + 1} — focoLinguistico "${String(clase.focoLinguistico).slice(0, 60)}…" no corresponde a ninguna estructura del foco del bloque (${nombres.join(' · ')})`,
           );
@@ -1509,6 +1534,43 @@ export function getFocoGramatical(gramaticaArray, semanaNum, numSemanas) {
 
 // ─── Prompt de lote ───────────────────────────────────────────────────────────
 
+/**
+ * Códigos que una clase puede declarar en indicadoresTrabajados: los de trabajo de la
+ * unidad (o todos si no hay selección), los ya trabajados antes y los de reforzar.
+ * Es la MISMA regla que usa el validador (generateWeekPlan → indicadoresPermitidos). PURO.
+ */
+export const codigosIndicadoresPermitidos = (spec = {}) => new Set([
+  ...(spec.indicadoresTrabajo?.length ? spec.indicadoresTrabajo : spec.indicadores || [])
+    .map((ind) => ind.codigoOficial || ind.id || ind.codigo),
+  ...(spec.indicadoresTrabajadosAntes || []),
+  ...(spec.indicadoresDebiles || []),
+].map(normalizarCodigo).filter(Boolean));
+
+/** Líneas del prompt: indicadores precargados (se usan) y otros del grado (no se usan). PURO. */
+export const listasIndicadoresPrompt = (spec = {}) => {
+  const recorta = (t) => { const s = String(t || '').trim(); return s.length > 90 ? s.slice(0, 90).replace(/\s+\S*$/, '') + '…' : s; };
+  const codigosTrabajo = new Set((spec.indicadoresTrabajo || []).map((i) => normalizarCodigo(i.codigoOficial || i.id || '')).filter(Boolean));
+  const codigosAnteriores = new Set((spec.indicadoresTrabajadosAntes || []).map(normalizarCodigo).filter(Boolean));
+  // Fase 9 — cierre del ciclo: indicadores con logro real bajo el umbral en
+  // las evaluaciones del curso. El marcado (REFORZAR) pide volver a trabajarlos.
+  const codigosDebiles = new Set((spec.indicadoresDebiles || []).map(normalizarCodigo).filter(Boolean));
+  const permitidos = codigosIndicadoresPermitidos(spec);
+  const todos = spec.indicadores?.length ? spec.indicadores : (spec.indicadoresTrabajo || []);
+  const precargados = [];
+  const otros = [];
+  for (const i of todos) {
+    const cod = i.codigoOficial || i.id || 's/c';
+    const desc = recorta(i.descripcion || i.texto);
+    if (!desc) continue;
+    const norm = normalizarCodigo(cod);
+    const refuerzo = codigosDebiles.has(norm) ? ' (REFORZAR)' : '';
+    const antes = codigosAnteriores.has(norm) && !codigosTrabajo.has(norm) ? ' (ya trabajado antes)' : '';
+    const linea = `[${cod}] ${desc}${refuerzo}${antes}`;
+    (permitidos.has(norm) ? precargados : otros).push(linea);
+  }
+  return { precargados, otros };
+};
+
 function buildBatchPrompt(spec, semanaNum, startDia, count, durMin, numSemanas, memoria, pedirNombreProducto = false) {
   const tInicio     = durMin <= 50 ? 10 : 15;
   const tCierre     = durMin <= 50 ? 5  : 10;
@@ -1524,26 +1586,12 @@ function buildBatchPrompt(spec, semanaNum, startDia, count, durMin, numSemanas, 
   //   ~~[IL-N] texto~~ = ya trabajado en unidad anterior (puede reutilizar si el tema lo exige)
   //   [IL-N] texto     = no aplica a esta secuencia
   // Descripción recortada a ~90 chars para contener tokens.
-  const recorta = (t) => { const s = String(t || '').trim(); return s.length > 90 ? s.slice(0, 90).replace(/\s+\S*$/, '') + '…' : s; };
-  const codigosTrabajo   = new Set((spec.indicadoresTrabajo || []).map(i => i.codigoOficial || i.id || '').filter(Boolean));
-  const codigosAnteriores = new Set((spec.indicadoresTrabajadosAntes || []).map(normalizarCodigo).filter(Boolean));
-  // Fase 9 — cierre del ciclo: indicadores con logro real bajo el umbral en
-  // las evaluaciones del curso. El marcado (REFORZAR) pide volver a trabajarlos.
-  const codigosDebiles = new Set((spec.indicadoresDebiles || []).map(normalizarCodigo).filter(Boolean));
-  const todosIndicadores  = spec.indicadores?.length ? spec.indicadores : (spec.indicadoresTrabajo || []);
-  const indText = todosIndicadores
-    .map(i => {
-      const cod  = i.codigoOficial || i.id || 's/c';
-      const desc = recorta(i.descripcion || i.texto);
-      if (!desc) return null;
-      const refuerzo = codigosDebiles.has(normalizarCodigo(cod)) ? ' (REFORZAR)' : '';
-      const linea = `[${cod}] ${desc}${refuerzo}`;
-      if (codigosTrabajo.has(cod))              return `**${linea}**`;
-      if (codigosAnteriores.has(normalizarCodigo(cod))) return `~~${linea}~~`;
-      return linea;
-    })
-    .filter(Boolean)
-    .join('\n');
+  // Dos listas separadas (unidad 13 de la comparación, 2026-12-10): antes los 21
+  // indicadores iban bajo «PRECARGADOS… copia SOLO estos códigos», con los permitidos
+  // en negrita, y el modelo usaba indicadores del grado que no eran de la unidad.
+  const { precargados, otros } = listasIndicadoresPrompt(spec);
+  const indText = precargados.join('\n');
+  const otrosIndText = otros.join('\n');
   const ceText     = (spec.ces || [])
     .map(c => `${c.fundamental ? c.fundamental + ' — ' : ''}${c.descripcion || ''}`.trim())
     .filter(Boolean).join(' | ');
@@ -1697,7 +1745,7 @@ ${reglaTemasCombinados}
 ESPECIFICACIÓN CURRICULAR:
 - Competencias del grado: ${ceText || '(ver indicadores)'}
 - Indicadores PRECARGADOS por DocenteOS para esta secuencia (copia SOLO estos códigos en "indicadoresTrabajados"; no inventes ni uses indicadores fuera de esta lista):
-${indText}
+${indText}${otrosIndText ? `\n- Otros indicadores del grado (solo como referencia del currículo; NO los pongas en "indicadoresTrabajados"):\n${otrosIndText}` : ''}
 - Vocabulario SEMILLA de la malla (NO es una lista cerrada: es el punto de partida que EXPANDES en frases y ejemplos útiles del mismo campo y nivel, orientados a la situación — no lo repitas suelto clase tras clase): ${vocab}
 - FOCO ${spec.esIdioma ? 'LINGÜÍSTICO' : 'CURRICULAR'} DEL BLOQUE (${spec.esIdioma ? 'estructura gramatical, vocabulario o función comunicativa que trabaja el Desarrollo — úsala como eje de las actividades y del campo "focoLinguistico"' : 'concepto, procedimiento o criterio central de la malla que trabaja el Desarrollo — úsalo como eje de las actividades y del campo "focoLinguistico"'}): ${focoCurricularTx}
 - Procedimientos/FUNCIONES COMUNICATIVAS afines al tema — son el CORAZÓN de las actividades cuando la situación lo pide (pedir ayuda, pedir permiso, orientar, dar indicaciones): priorízalas sobre el vocabulario meramente descriptivo y trabájalas distribuidas entre las clases, sin omitirlas: ${funcs}
@@ -1719,7 +1767,7 @@ ${reglaTiempoDesarrollo}
    Cierre: 3 BLOQUES de 2 a 3 oraciones conectadas — socialización de lo producido → retroalimentación y reflexión sobre UN aspecto específico del aprendizaje del día → mejora o resguardo del artefacto en el portafolio / exit ticket con una producción nueva ("Guardan … en el portafolio para el producto final."). PROHIBIDO cerrar con frases genéricas como "reflexionan sobre lo aprendido"; nombra el contenido exacto, la retroalimentación y el aporte al producto.
 ${reglaInicio}
 7. EVIDENCIAS SEGÚN LAS ACTIVIDADES, NO POR CUOTA FIJA: cada momento incluye "evidencias" como {"conocimientos":[...], "desempeno":[...], "producto":[...]}, pero solo se registran evidencias que nacen de actividades observables. Inicio: 1 evidencia diagnóstica de conocimientos si activa saberes o comprensión inicial. Desarrollo: de 1 a 3 evidencias según lo que realmente hacen; si una actividad dice elaboran/completan/redactan/presentan/guardan, debe existir evidencia de producto; si practican/simulan/dialogan/analizan, evidencia de desempeño. Cierre: 1 o 2 evidencias vinculadas al producto, ticket de salida o reflexión final. Cada evidencia debe nombrar el contenido exacto o la pieza del producto; PROHIBIDAS las no evaluables ("Participación activa en el saludo", "Atención a la explicación") y las listas largas. Además "metacognicion" (2 preguntas de reflexión para el estudiante, ${idiomaMeta}) y "recursos" (2-4 recursos didácticos concretos de ESE momento, en español). Nada puede quedar vacío.
-8. CADA clase incluye "indicadoresTrabajados": elige de 1 a 3 CÓDIGOS EXACTOS de los indicadores marcados en **negrita** arriba (son los que corresponden a este tema). Los ~~tachados~~ ya fueron trabajados en una unidad anterior — solo úsalos si el contenido del día los requiere directamente. Los marcados (REFORZAR) fueron trabajados pero el curso NO los logró en las evaluaciones reales: cuando el contenido del día lo permita, retómalos con actividades NUEVAS (no repitas las anteriores) y dales prioridad al elegir. Los sin marcado no aplican a esta secuencia. PROHIBIDO inventar códigos o usar indicadores fuera de la malla.
+8. CADA clase incluye "indicadoresTrabajados": elige de 1 a 3 CÓDIGOS EXACTOS de la lista de indicadores PRECARGADOS de arriba (son los que corresponden a este tema). Los marcados «(ya trabajado antes)» fueron trabajados en una unidad anterior — solo úsalos si el contenido del día los requiere directamente. Los marcados (REFORZAR) fueron trabajados pero el curso NO los logró en las evaluaciones reales: cuando el contenido del día lo permita, retómalos con actividades NUEVAS (no repitas las anteriores) y dales prioridad al elegir. Los «otros indicadores del grado» NO se usan en esta secuencia. PROHIBIDO inventar códigos o usar indicadores fuera de la lista de precargados.
 9. CADA clase incluye "titulo" (título llamativo de la clase) e "intencionPedagogica" DIRECTA Y OBJETIVA con el formato oficial: "Desde el inicio hasta el final de la clase, los estudiantes [qué harán con el CONTENIDO ESPECÍFICO del día — nómbralo] mediante [las actividades concretas de ESTA clase], ${conQueEjem} — o su equivalente "con…", "a través de…", "comprendiendo…", [evidencia de logro observable]." PROHIBIDO el relleno vago SIN nombrar el contenido: "mediante una serie de actividades", "diversas actividades" — nombra siempre el contenido real de la malla (ej. idioma: "describirán sus hábitos y su frecuencia mediante comprensión oral y producción escrita, utilizando presente simple y adverbios de frecuencia"; ej. otra área: "clasificarán los tipos de ecosistemas de su comunidad mediante observación y comparación de casos, utilizando los criterios de biodiversidad y clima").
 10. CADA clase incluye encabezado pedagógico:
    • "tituloSemana": título que refleja la FASE de la unidad y AVANZA semana a semana ("Exploración y descripción" → "Profundización" → "Integración y producto final"); no repitas el mismo en semanas distintas.
@@ -2094,12 +2142,8 @@ async function generateWeekBatch(spec, semanaNum, startDia, count, durMin, numSe
       const crudaIA = spec.contratoFase?.mapaClases ? structuredClone(result.data) : null;
       aplicarSecuencias(result.data, spec.contratoFase, startDia);
       normalizarVozBatch(result.data);
-      const indicadoresPermitidos = [
-        ...(spec.indicadoresTrabajo?.length ? spec.indicadoresTrabajo : spec.indicadores || [])
-          .map((ind) => ind.codigoOficial || ind.id || ind.codigo),
-        ...(spec.indicadoresTrabajadosAntes || []).map(normalizarCodigo),
-        ...(spec.indicadoresDebiles || []).map(normalizarCodigo),
-      ].filter(Boolean);
+      // Misma regla que la lista de precargados del prompt (listasIndicadoresPrompt)
+      const indicadoresPermitidos = [...codigosIndicadoresPermitidos(spec)];
       const opcionesValidacion = {
         memoria,
         redaccionConAviso: REDACCION_YA_REINTENTADA.has(claveRedaccion),
@@ -2618,12 +2662,8 @@ export const generateWeekPlan = async (
   let adaptacionesSemana = null;   // NEAE ligadas al foco (contrato R14)
   let observacionesSemana = '';
   const focoGram = spec.esIdioma && !spec.contratoFase ? getFocoGramatical(spec.contenidosClaves?.gramatica, semanaNum, numSemanas) : [];
-  const indicadoresPermitidos = [
-    ...(spec.indicadoresTrabajo?.length ? spec.indicadoresTrabajo : spec.indicadores || [])
-      .map((ind) => ind.codigoOficial || ind.id || ind.codigo),
-    ...(spec.indicadoresTrabajadosAntes || []).map(normalizarCodigo),
-    ...(spec.indicadoresDebiles || []).map(normalizarCodigo),
-  ].filter(Boolean);
+  // Misma regla que la lista de precargados del prompt (listasIndicadoresPrompt)
+  const indicadoresPermitidos = [...codigosIndicadoresPermitidos(spec)];
   const optsValidacionTema = {
     temaOficial: spec.temaOficial,
     temaTrabajoSemana: spec.temaTrabajoSemana,
@@ -2863,7 +2903,12 @@ const _vocabTexto = (v) => String(v || '').replace(/^[^:]+:\s*/, '').trim();
 // Reordena + enriquece el vocabulario según el campo semántico del producto/tema.
 // Devuelve la lista priorizada (afines primero) y, si hay campo activo, con el
 // vocab curado AÑADIDO al frente (sin duplicar lo que la malla ya trae).
-export const priorizarYEnriquecerVocabulario = ({ vocabMalla = [], producto = '', tema = '', limite = 20 }) => {
+// Las listas curadas (enriquece / enriqueceGram) están en INGLÉS: solo se añaden a una
+// unidad de Inglés. En otra asignatura (Francés) se reordena lo de la malla y no se
+// añade nada (antes entraban «Can / may / could»… en unidades de Francés).
+const _esIngles = (asignatura = '') => /ingl[eé]s|english/i.test(String(asignatura || ''));
+
+export const priorizarYEnriquecerVocabulario = ({ vocabMalla = [], producto = '', tema = '', limite = 20, asignatura = '' }) => {
   const base = (Array.isArray(vocabMalla) ? vocabMalla : []).map((v) => String(v || '').trim()).filter(Boolean);
   // Malla vacía: NO enriquecer. Una malla sin vocabulario suele indicar un fallo
   // de carga, no una oportunidad de inventar; mejor devolver vacío y que el resto
@@ -2881,7 +2926,7 @@ export const priorizarYEnriquecerVocabulario = ({ vocabMalla = [], producto = ''
   const yaPresente = (item) => base.some((v) =>
     _normTextoFoco(_vocabTexto(v)).includes(_normTextoFoco(_vocabTexto(item)).slice(0, 12))
   );
-  const nuevos = campo.enriquece.filter((item) => !yaPresente(item));
+  const nuevos = _esIngles(asignatura) ? campo.enriquece.filter((item) => !yaPresente(item)) : [];
 
   // Afines de la malla primero, luego el vocab enriquecido, luego el resto.
   // Así `tomarVentana` (que arranca en índice 0) sirve primero lo que el
@@ -2895,7 +2940,7 @@ export const priorizarYEnriquecerVocabulario = ({ vocabMalla = [], producto = ''
 // toma las primeras del slice, así que sin reordenar, la gramática del día nunca
 // es la que el producto necesita (Can/may/could, preposiciones de lugar). Esto
 // sube al frente la gramática AFÍN al campo y la enriquece; sin campo claro, no toca.
-export const priorizarYEnriquecerGramatica = ({ gramaticaMalla = [], producto = '', tema = '', limite = 6 }) => {
+export const priorizarYEnriquecerGramatica = ({ gramaticaMalla = [], producto = '', tema = '', limite = 6, asignatura = '' }) => {
   const base = (Array.isArray(gramaticaMalla) ? gramaticaMalla : []).map((g) => String(g || '').trim()).filter(Boolean);
   if (!base.length) return [];
   const señal = _normTextoFoco(`${producto} ${tema}`);
@@ -2907,7 +2952,7 @@ export const priorizarYEnriquecerGramatica = ({ gramaticaMalla = [], producto = 
   const yaPresente = (item) => base.some((g) =>
     _normTextoFoco(g).includes(_normTextoFoco(item).slice(0, 14))
   );
-  const nuevos = (campo.enriqueceGram || []).filter((item) => !yaPresente(item));
+  const nuevos = _esIngles(asignatura) ? (campo.enriqueceGram || []).filter((item) => !yaPresente(item)) : [];
   // Afines de la malla primero, luego las curadas, luego el resto. El slice final
   // garantiza que las primeras ~6 (que usa el día) sean las del producto.
   return [...afines, ...nuevos, ...resto].slice(0, limite);
@@ -2996,6 +3041,7 @@ export const buildEspecificacionCurricular = ({
         producto,
         tema: titulo,
         limite: 20,
+        asignatura: area,
       }),
       // FASE 6 · P3 — gramática priorizada por afinidad al producto (Can/may/could,
       // preposiciones de lugar para una guía de orientación) y enriquecida, en vez
@@ -3005,6 +3051,7 @@ export const buildEspecificacionCurricular = ({
         producto,
         tema: titulo,
         limite: 6,
+        asignatura: area,
       }),
       // Procedimentales/funcionales AFINES al tema: todos los que trajo la
       // malla (hasta 10), no un recorte que pierda contenidos oficiales
