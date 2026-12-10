@@ -31,6 +31,7 @@ import { construirInformeCurso, htmlInformeCurso, periodoDeFecha } from "../serv
 import { fechaLocalISO } from "../services/hiloPedagogico.js";
 import { obtenerAsistenciaCurso, obtenerSuspensiones } from "../services/asistenciaService.js";
 import { calendarioParaFecha, proximaEntregaReportes } from "../data/calendarioEscolarMINERD.js";
+import { fechaRD } from "../utils/fechaRD.js";
 import { escribirExpedienteConLimite } from "../services/expedienteEstudianteService.js";
 import { esperarOFallar } from "../utils/vigilarEscritura.js";
 import { aceptarCalculoAutomatico } from "../services/registroService.js";
@@ -1704,7 +1705,7 @@ function RegistroPage({
       {/* ETAPA C — recordatorio de entrega de Reportes de Evaluación (afiche
           oficial MINERD): visible solo en la ventana previa a la fecha */}
       {(() => {
-        const entrega = proximaEntregaReportes(curso?.nivel || grado || "", new Date().toISOString().slice(0, 10));
+        const entrega = proximaEntregaReportes(curso?.nivel || grado || "", fechaRD());
         if (!entrega || entrega.diasRestantes > 21) return null;
         const fechaTxt = new Date(`${entrega.fecha}T12:00:00`).toLocaleDateString("es-DO", { weekday: "long", day: "numeric", month: "long" });
         const urgente = entrega.diasRestantes <= 5;

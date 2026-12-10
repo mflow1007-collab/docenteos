@@ -602,6 +602,11 @@ export default function ResultadoUnidadAprendizaje({ unidad, onGuardar, onDescar
               </div>
             )
           )}
+          {fase.avisoIndicadores && (
+            <div className="mensaje info" data-aviso-indicadores style={{ margin: "6px 0" }}>
+              ℹ️ {fase.avisoIndicadores}
+            </div>
+          )}
           <div className="ua-estrategia-band">
             <strong>Estrategia de enseñanza y de aprendizaje:</strong> {fase.estrategia}
           </div>

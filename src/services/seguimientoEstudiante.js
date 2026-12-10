@@ -11,6 +11,7 @@
 import { actividadesDeEstudiante, ETIQUETAS_ENTREGA } from "./actividadesPlan.js";
 import { agregarResultadosPorIndicador, indicadoresDebilesDeAvance } from "./hiloPedagogico.js";
 import { esRegistroAnecdotico } from "../utils/registroAnecdotico.js";
+import { diaRDDe } from "../utils/fechaRD.js";
 
 // Mismas etiquetas que asistenciaService (que importa Firebase y no es puro)
 const ETIQUETA_ASISTENCIA = { presente: "Presente", tarde: "Tardanza", excusa: "Excusa", ausente: "Ausente" };
@@ -23,13 +24,12 @@ export const DIAS_VENTANA_AUSENCIAS = 14;
 const dos = (n) => String(n).padStart(2, "0");
 const isoLocal = (d) => `${d.getFullYear()}-${dos(d.getMonth() + 1)}-${dos(d.getDate())}`;
 
-/** AAAA-MM-DD desde string ISO, Timestamp de Firestore o Date. "" si no hay. */
-export const fechaDia = (valor) => {
-  if (!valor) return "";
-  if (typeof valor === "string") return /^\d{4}-\d{2}-\d{2}/.test(valor) ? valor.slice(0, 10) : "";
-  const d = typeof valor.toDate === "function" ? valor.toDate() : valor instanceof Date ? valor : null;
-  return d && !Number.isNaN(d.getTime()) ? isoLocal(d) : "";
-};
+/**
+ * AAAA-MM-DD desde string ISO, Timestamp de Firestore o Date, en hora de RD
+ * (diaRDDe): una evidencia de las 9 p. m. es de ese día, no del siguiente en UTC.
+ * "" si no hay.
+ */
+export const fechaDia = (valor) => diaRDDe(valor);
 
 /** Fecha AAAA-MM-DD de hace `dias` días (hora local, sin saltos por UTC). */
 export const restarDias = (hoy, dias) => {

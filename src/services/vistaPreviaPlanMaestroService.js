@@ -192,7 +192,9 @@ export const prepararPlanMaestroGeneracion = ({ datos: datosEntrada = {}, mallaP
     }).filter((g) => g.length >= 2);
     const conUnion = { ...datosPlan, planMaestro: { ...(datos.planMaestro || {}), unir: grupos, subdividir: {}, sesionesPorFase: null } };
     const intento = calcularVistaPrevia({ datos: conUnion, mallaPayload });
-    if (!intento.error) vista = intento;
+    // Con las fases unidas, una fase puede quedar con más indicadores de los que caben en sus
+    // clases: ese error (qué quitar) le sirve más al docente que el de «faltan sesiones».
+    if (!intento.error || /cada clase trabaja como máximo/.test(intento.error)) vista = intento;
   }
   if (vista.error) {
     // `detalle` = solo lo que falta (sin repetir «Vista previa»): lo muestra el formulario.

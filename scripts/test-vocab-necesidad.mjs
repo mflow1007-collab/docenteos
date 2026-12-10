@@ -28,7 +28,7 @@ const VOCAB_ESCUELA = [
 console.log("FASE 5 · Frente 2 — vocab desde la necesidad del producto:");
 
 // ── Caso real del PDF: guía de orientación escolar ────────────────────────────
-const prioriEscuela = priorizarYEnriquecerVocabulario({
+const prioriEscuela = priorizarYEnriquecerVocabulario({ asignatura: "Inglés",
   vocabMalla: VOCAB_ESCUELA,
   producto: "Our School Survival Guide — guía bilingüe para orientar a estudiantes nuevos",
   tema: "Escuela y educación",
@@ -53,21 +53,21 @@ check("NO pierde nada de la malla (todo el vocab original sigue presente)", () =
 });
 
 check("respeta el límite (no explota con el enriquecimiento)", () => {
-  const r = priorizarYEnriquecerVocabulario({ vocabMalla: VOCAB_ESCUELA, producto: "survival guide", tema: "escuela", limite: 6 });
+  const r = priorizarYEnriquecerVocabulario({ asignatura: "Inglés", vocabMalla: VOCAB_ESCUELA, producto: "survival guide", tema: "escuela", limite: 6 });
   assert(r.length <= 6, `excedió el límite: ${r.length}`);
 });
 
 // ── COHERENCIA (línea roja): sin campo claro NO toca, no inventa ───────────────
 check("tema sin campo semántico claro → devuelve la malla tal cual (no enriquece)", () => {
   const vocabMate = ["Números primos", "Fracciones", "Teorema de Pitágoras"];
-  const r = priorizarYEnriquecerVocabulario({ vocabMalla: vocabMate, producto: "Informe estadístico", tema: "Estadística" });
+  const r = priorizarYEnriquecerVocabulario({ asignatura: "Inglés", vocabMalla: vocabMate, producto: "Informe estadístico", tema: "Estadística" });
   assert(r.length === vocabMate.length, "añadió vocab a un tema sin campo activo");
   assert(r.every((v) => vocabMate.includes(v)), "metió vocab ajeno a Matemática");
 });
 
 check("producto de orientación NO contamina un tema de rutinas con vocab de lugares", () => {
   // El campo 'rutina_habitos' se activa, no el de orientación.
-  const r = priorizarYEnriquecerVocabulario({
+  const r = priorizarYEnriquecerVocabulario({ asignatura: "Inglés",
     vocabMalla: ["Verbos: wake up, eat, sleep"],
     producto: "Poster de mi rutina diaria",
     tema: "Actividades de la vida diaria",
@@ -78,12 +78,12 @@ check("producto de orientación NO contamina un tema de rutinas con vocab de lug
 
 // ── Robustez ──────────────────────────────────────────────────────────────────
 check("sin producto ni tema → devuelve la malla sin tocar", () => {
-  const r = priorizarYEnriquecerVocabulario({ vocabMalla: VOCAB_ESCUELA, producto: "", tema: "" });
+  const r = priorizarYEnriquecerVocabulario({ asignatura: "Inglés", vocabMalla: VOCAB_ESCUELA, producto: "", tema: "" });
   assert(r.length === VOCAB_ESCUELA.length && r[0] === VOCAB_ESCUELA[0], "alteró sin señal");
 });
 
 check("malla vacía → lista vacía (no rompe)", () => {
-  const r = priorizarYEnriquecerVocabulario({ vocabMalla: [], producto: "survival guide", tema: "escuela" });
+  const r = priorizarYEnriquecerVocabulario({ asignatura: "Inglés", vocabMalla: [], producto: "survival guide", tema: "escuela" });
   assert(Array.isArray(r) && r.length === 0, "no devolvió lista vacía");
 });
 

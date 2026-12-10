@@ -13,6 +13,7 @@ import { auth, puedeEscribirLocal } from '../firebase.js'
 import { conTiempoLimite, descripcionEvidencia, registrarPendiente } from '../services/pendientesLocales.js'
 import { registrarFuentePendientes } from '../services/pendientesSesion.js'
 import { pieDeVersion } from '../utils/buildInfo.js'
+import { diaSemanaRD, fechaRD } from '../utils/fechaRD.js'
 import { cursoIdDePlan, planesParaCopiar, resolverCursoDelAula } from '../services/planCurso.js'
 import CopiarPlanSeccion from '../components/CopiarPlanSeccion.jsx'
 import { actualizarPlanificacionDetallada, obtenerPlanificacionesDetalladas, guardarSesionAula } from '../firebase.js'
@@ -475,10 +476,10 @@ function extraerRecursos(dia, tema = '') {
 
 function detectarPlanHoy(planes) {
   if (!planes.length) return null
-  const hoy = new Date()
-  const hoyStr = hoy.toISOString().slice(0, 10)
+  // Hoy en República Dominicana (antes, el día UTC: desde las 8:00 p. m. era «mañana»)
+  const hoyStr = fechaRD()
   const diasSemana = ['Domingo','Lunes','Martes','Miércoles','Jueves','Viernes','Sábado']
-  const diaSemanaHoy = diasSemana[hoy.getDay()]
+  const diaSemanaHoy = diasSemana[diaSemanaRD()]
 
   for (const plan of planes) {
     const meta = plan.contenido?.metadatos || {}

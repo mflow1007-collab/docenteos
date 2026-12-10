@@ -15,6 +15,7 @@
  */
 import { notaFinalPeriodo, rpInvalida, mostrarDecimales, mostrarPeriodo } from "./resumenCalificaciones.js";
 import { vistaEnColumnas } from "./registroVista.js";
+import { diaRDDe } from "./fechaRD.js";
 
 const lleno = (v) => v !== "" && v !== null && v !== undefined;
 
@@ -43,7 +44,7 @@ const textoNoCuenta = (n) => (n.motivo === "ajuste_manual_varios_periodos" && Ar
 const MESES = ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"];
 /** «4 dic 2026» desde la parte AAAA-MM-DD de la fecha (la misma que decide el período). */
 export const fechaCorta = (iso = "") => {
-  const m = String(iso || "").slice(0, 10).match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  const m = diaRDDe(iso).match(/^(\d{4})-(\d{2})-(\d{2})$/);
   return m ? `${Number(m[3])} ${MESES[Number(m[2]) - 1]} ${m[1]}` : "";
 };
 

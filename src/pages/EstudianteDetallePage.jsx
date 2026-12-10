@@ -22,6 +22,8 @@ import { notasCalculadas } from "../utils/registroVista.js";
 import { desgloseCelda, referenciasDePlanes } from "../utils/desgloseNota.js";
 import DesgloseNota from "../components/DesgloseNota.jsx";
 import { proximaEntregaReportes } from "../data/calendarioEscolarMINERD.js";
+import { fechaRD } from "../utils/fechaRD.js";
+import { indicePeriodoActual } from "../utils/periodoActual.js";
 import { construirPeticionInformeFamilia } from "../utils/informeFamiliaIA.js";
 import { reponerNombres } from "../utils/seudonimosIA.js";
 import AvisoSeudonimos from "../components/AvisoSeudonimos.jsx";
@@ -72,7 +74,8 @@ function CedulaEditable({ estudiante, onGuardar }) {
 function EstudianteDetallePage({ estudiante, companeros = [], onVolver = () => {}, initialTab = "Resumen", onTabChange = () => {}, onGuardarCedula = null }) {
   const tabs = ["Resumen", "Rendimiento", "Evaluaciones", "Actividades", "Evidencias", "Registro anecdótico", "Asistencia", "Intervenciones", TAB_INFORME];
   const [tabActiva, setTabActiva] = useState(tabValida(initialTab));
-  const [periodoActual, setPeriodoActual] = useState(2);
+  // El período en curso (antes, fijo en P3), en hora de República Dominicana
+  const [periodoActual, setPeriodoActual] = useState(() => indicePeriodoActual(estudiante?.nivel || "", fechaRD()));
   const [estadoPlan, setEstadoPlan] = useState("Pendiente de iniciar");
   const [ultimoEnvio, setUltimoEnvio] = useState(null);
   const [mensajeAccion, setMensajeAccion] = useState("");
