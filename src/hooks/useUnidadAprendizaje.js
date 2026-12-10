@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { fechaRD } from "../utils/fechaRD.js";
 import { generarUnidadAprendizaje, formatearUnidadHTML, formatearGuiaMaestroHTML, planMaestroParaGuardar } from "../services/unidadAprendizajeService";
 import { generarGuiaMaestro } from "../services/guiaMaestroService.js";
 import { cosecharGuia } from "../services/bancoGuiasService.js";
@@ -15,10 +16,10 @@ import { applyAuditAction } from "../services/auditAcciones.js";
 import { EventTracker } from "../services/ai/learning/EventTracker.js";
 import { LEARNING_EVENTS, AGENT_IDS } from "../services/ai/knowledge/KnowledgeTypes.js";
 
-const hoyISO = new Date().toISOString().slice(0, 10);
 const UNIDAD_JOB_ID = "unidad-aprendizaje";
 
-const DATOS_INICIALES = {
+// Se calcula al abrir el formulario (no al cargar el módulo) y en hora de República Dominicana
+const datosIniciales = () => ({
   grado: "", seccion: "", area: "", asignatura: "",
   titulo: "", numSemanas: 4, diasPorSemana: 5,
   estrategiaTexto: "", situacionTexto: "", productoFinalTexto: "",
@@ -31,9 +32,9 @@ const DATOS_INICIALES = {
   nombreDocente: "", regional: "", distrito: "",
   centro: "", codigoCentro: "",
   nivel: "", ciclo: "", modalidad: "", jornada: "",
-  periodo: "", fechaInicio: hoyISO,
+  periodo: "", fechaInicio: fechaRD(),
   competenciasFundamentalesSeleccionadas: [],
-};
+});
 
 export function useUnidadAprendizaje() {
   const depsRef = useRef({ estadoTemas: {}, setDialogoTema: () => {}, cargarHistorial: async () => {} });
@@ -42,7 +43,7 @@ export function useUnidadAprendizaje() {
 
   // Estado inicial desde el cache de sesión: si el docente generó una unidad
   // y navegó a otro menú, al volver la encuentra intacta para consultarla.
-  const [unidadDatos, setUnidadDatos] = useState(() => leerSesion("unidad:datos", DATOS_INICIALES));
+  const [unidadDatos, setUnidadDatos] = useState(() => leerSesion("unidad:datos", datosIniciales()));
   const [unidad, setUnidad] = useState(() => leerSesion("unidad:resultado", null));
   const [cargandoUnidad, setCargandoUnidad] = useState(false);
   const [guardandoUnidad, setGuardandoUnidad] = useState(false);

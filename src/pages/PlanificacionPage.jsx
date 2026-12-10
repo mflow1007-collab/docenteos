@@ -10,6 +10,7 @@
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { fechaRD } from "../utils/fechaRD.js";
 import { leerSesion, guardarSesion } from "../services/planificacionSesionCache.js";
 import { clearGenerationJob, startGenerationJob, subscribeGenerationJobs } from "../services/planificacionBackgroundJobs.js";
 import CentroDecisionesKE from "../components/CentroDecisionesKE.jsx";
@@ -85,7 +86,7 @@ export default function PlanificacionPage({
   onConsumirAccionIA = () => {},
   onIrA,
 }) {
-  const hoyISO = new Date().toISOString().slice(0, 10);
+  const hoyISO = fechaRD(); // hoy en República Dominicana (no el día UTC)
   const STORAGE_USO_TIPOS = "docenteos_planificacion_uso_tipos_v1";
 
   // ── Perfil institucional global ───────────────────────────────────────────
