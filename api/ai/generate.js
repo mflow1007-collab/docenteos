@@ -33,6 +33,7 @@
 export const config = { runtime: "edge" };
 
 import { verifyFirebaseToken, isAdminUser } from "../_firebaseAuth.js";
+import { OPENAI_BASE_URL, parametroTokensSalida } from "../_tokensSalida.js";
 
 // ─── Fix auditoría 2026-07-04: control de módulos y tokens en el servidor ────
 // La restricción "solo admin" del convertidor PDF→JSON era solo de UI:
@@ -57,7 +58,7 @@ const DEFAULT_MODELS = {
 const PROVEEDORES_VISION = ["anthropic", "openai"];
 
 const PROVIDER_BASE_URLS = {
-  openai:  "https://api.openai.com/v1",
+  openai:  OPENAI_BASE_URL,
   abacus:  process.env.ABACUS_BASE_URL || "https://routellm.abacus.ai/v1",
   nvidia:  "https://integrate.api.nvidia.com/v1",
   // Endpoint OpenAI-compatible oficial de Google AI Studio
@@ -213,9 +214,53 @@ const MODELOS_COMPOSICION = {
 };
 const MODELO_DEBIL_RE = /flash|mini|lite|nano|tiny|small|haiku/i;
 
-/** Modelo que usará el gateway; null = proveedor no apto para este módulo. */
-export function resolverModelo(provider, mod, configModels = {}) {
+// ─── Modelos de OpenAI retirados (fecha de apagado) ──────────────────────────
+// Fuente: https://developers.openai.com/api/docs/deprecations (leída el
+// 2026-12-08). Desde su fecha, si config/ia-gateway los pide, el gateway usa el
+// modelo por defecto y lo avisa (X-AI-Model-Retirado → aiLogs). gpt-4o (el de
+// por defecto) se apaga el 2027-01-14: su reemplazo espera la decisión de César.
+export const MODELOS_RETIRADOS = {
+  openai: {
+    "gpt-5": "2026-12-11", "gpt-5-2025-08-07": "2026-12-11",
+    "gpt-5-mini": "2026-12-11", "gpt-5-mini-2025-08-07": "2026-12-11",
+    "gpt-5-nano": "2026-12-11", "gpt-5-nano-2025-08-07": "2026-12-11",
+    "gpt-5-pro": "2026-12-11", "gpt-5-pro-2025-10-06": "2026-12-11",
+    "o3": "2026-12-11", "o3-2025-04-16": "2026-12-11",
+    "o3-pro": "2026-12-11", "o3-pro-2025-06-10": "2026-12-11",
+    "gpt-4o-mini": "2027-01-14", "gpt-4o-mini-2024-07-18": "2027-01-14",
+    "gpt-4.1": "2027-01-14", "gpt-4.1-2025-04-14": "2027-01-14",
+    "gpt-4.1-mini": "2027-01-14", "gpt-4.1-mini-2025-04-14": "2027-01-14",
+    "gpt-5.1": "2027-04-01", "gpt-5.1-2025-11-13": "2027-04-01",
+    "gpt-5.4-nano": "2027-04-01", "gpt-5.4-nano-2026-03-17": "2027-04-01",
+    // Ya apagados
+    "chatgpt-4o-latest": "2026-02-17",
+    "gpt-5-chat-latest": "2026-07-23", "gpt-5.1-chat-latest": "2026-07-23",
+    "gpt-5.2-chat-latest": "2026-08-10", "gpt-5.3-chat-latest": "2026-08-10",
+    "gpt-4.1-nano": "2026-10-23", "gpt-4.1-nano-2025-04-14": "2026-10-23",
+    "gpt-4o-2024-05-13": "2026-10-23",
+    "gpt-4": "2026-10-23", "gpt-4-0613": "2026-10-23", "gpt-4-turbo": "2026-10-23",
+    "gpt-4-turbo-2024-04-09": "2026-10-23", "gpt-4-1106-preview": "2026-10-23",
+    "gpt-3.5-turbo": "2026-10-23", "gpt-3.5-turbo-0125": "2026-10-23",
+    "o1": "2026-10-23", "o1-2024-12-17": "2026-10-23", "o1-pro": "2026-10-23",
+    "o3-mini": "2026-10-23", "o3-mini-2025-01-31": "2026-10-23",
+    "o4-mini": "2026-10-23", "o4-mini-2025-04-16": "2026-10-23",
+  },
+};
+
+/**
+ * Modelo que pide config/ia-gateway para `provider` si ya está apagado en `ahora`
+ * (fecha en UTC, la de OpenAI); null si no lo está o no hay ninguno configurado.
+ */
+export function modeloConfiguradoRetirado(provider, configModels = {}, ahora = new Date()) {
   const admin = String(configModels?.[provider] || "").trim();
+  const apagado = MODELOS_RETIRADOS[provider]?.[admin];
+  return apagado && ahora.toISOString().slice(0, 10) >= apagado ? admin : null;
+}
+
+/** Modelo que usará el gateway; null = proveedor no apto para este módulo. */
+export function resolverModelo(provider, mod, configModels = {}, ahora = new Date()) {
+  // Un modelo retirado no se pide: se usa el de por defecto (del módulo)
+  const admin = modeloConfiguradoRetirado(provider, configModels, ahora) ? "" : String(configModels?.[provider] || "").trim();
   if (MODULOS_COMPOSICION.has(mod)) {
     if (admin && !MODELO_DEBIL_RE.test(admin)) return admin;
     return MODELOS_COMPOSICION[provider] || null;
@@ -337,7 +382,8 @@ async function callOpenAICompatible(apiKey, baseURL, { system, prompt, maxTokens
     },
     body: JSON.stringify({
       model,
-      max_tokens: maxTokens || 4096,
+      // OpenAI: max_completion_tokens (sus modelos nuevos rechazan max_tokens); el resto, max_tokens
+      ...parametroTokensSalida(baseURL, maxTokens || 4096),
       stream: true,
       // Usage REAL en el último chunk del stream (tokens exactos facturables).
       // Solo en endpoints que lo soportan documentadamente — los demás
@@ -725,6 +771,10 @@ export default async function handler(request) {
   for (const provider of queue) {
     const apiKey = getApiKey(provider);
     const model  = resolverModelo(provider, mod, gwConfig.models);
+    // Se anota en aiLogs (lo escribe el cliente con la cabecera): el admin pidió un modelo apagado
+    const modeloRetirado = modeloConfiguradoRetirado(provider, gwConfig.models);
+    if (modeloRetirado) console.warn(`[AI Gateway] ${provider}: «${modeloRetirado}» está retirado; se usa ${model}`);
+    const cabeceraRetirado = modeloRetirado ? { "X-AI-Model-Retirado": modeloRetirado } : {};
     const signal = timeoutSignal(getProviderTimeoutMs(provider, mod));
 
     try {
@@ -773,6 +823,7 @@ export default async function handler(request) {
             "X-AI-Provider": provider,
             "X-AI-Model":    model,
             "X-AI-Module":   mod,
+            ...cabeceraRetirado,
           },
         });
       }
@@ -787,6 +838,7 @@ export default async function handler(request) {
           "X-AI-Provider": provider,
           "X-AI-Model":    model,
           "X-AI-Module":   mod,
+          ...cabeceraRetirado,
         },
       });
     } catch (err) {

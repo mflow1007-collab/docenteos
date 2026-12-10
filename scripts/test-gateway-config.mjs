@@ -24,8 +24,9 @@ delete process.env.GOOGLE_API_KEY;
 delete process.env.ABACUS_API_KEY;
 delete process.env.NVIDIA_API_KEY;
 
-const { default: handler, invalidarConfigGateway, getProviderQueue, resolverModelo } =
+const { default: handler, invalidarConfigGateway, getProviderQueue, resolverModelo, modeloConfiguradoRetirado, MODELOS_RETIRADOS } =
   await import("../api/ai/generate.js");
+import { readFileSync } from "node:fs";
 
 let pasos = 0, fallos = 0;
 const check = async (n, fn) => {
@@ -270,6 +271,54 @@ await check("documento inexistente → defaults del servidor", async () => {
   const { res, primera } = await generar({});
   igual(res.status, 200, "status");
   igual(primera, { tipo: "proveedor", provider: "openai", model: "gpt-4o" });
+});
+
+console.log("\nModelos de OpenAI retirados (developers.openai.com/api/docs/deprecations)");
+await check("config con gpt-5 (apagado el 2026-12-11) → se usa gpt-4o y la respuesta lo avisa", async () => {
+  configDoc = { models: firestoreMap({ openai: "gpt-5" }), priority: firestoreArray(["openai"]) };
+  const RealDate = Date;
+  const congelar = (iso) => {
+    const fijo = new RealDate(iso).getTime();
+    globalThis.Date = class extends RealDate { constructor(...a) { if (a.length) super(...a); else super(fijo); } static now() { return fijo; } };
+  };
+  try {
+    congelar("2026-12-12T15:00:00Z");
+    const { res, primera } = await generar({});
+    igual(primera.model, "gpt-4o", "modelo pedido al proveedor");
+    igual(res.headers.get("X-AI-Model-Retirado"), "gpt-5", "cabecera para aiLogs");
+    congelar("2026-12-10T15:00:00Z");
+    const antes = await generar({});
+    igual(antes.primera.model, "gpt-5", "antes del apagado");
+    igual(antes.res.headers.get("X-AI-Model-Retirado"), null, "sin cabecera antes del apagado");
+  } finally { globalThis.Date = RealDate; }
+});
+await check("resolverModelo: retirado desde su fecha, no antes; el de por defecto del módulo", async () => {
+  const antes = new Date("2026-12-10T23:00:00Z"), despues = new Date("2026-12-11T00:00:00Z");
+  igual(resolverModelo("openai", "general", { openai: "gpt-5" }, antes), "gpt-5", "antes");
+  igual(resolverModelo("openai", "general", { openai: "gpt-5" }, despues), "gpt-4o", "después");
+  igual(resolverModelo("openai", "planificacion", { openai: "gpt-5" }, despues), "gpt-4o", "composición");
+  igual(resolverModelo("openai", "general", { openai: "gpt-4o-mini" }, new Date("2027-01-14T00:00:00Z")), "gpt-4o", "gpt-4o-mini");
+  igual(modeloConfiguradoRetirado("openai", { openai: "gpt-5" }, despues), "gpt-5");
+  igual(modeloConfiguradoRetirado("openai", { openai: "gpt-4o" }, despues), null, "gpt-4o (por defecto) no se marca");
+  igual(modeloConfiguradoRetirado("openai", {}, despues), null, "sin config");
+  igual(resolverModelo("anthropic", "general", { anthropic: "claude-sonnet-5" }, despues), "claude-sonnet-5", "otros proveedores igual");
+});
+await check("modelo retirado → aiLogs: el cliente lee la cabecera y la guarda", async () => {
+  const usage = readFileSync(new URL("../src/services/ai/usage.js", import.meta.url), "utf8");
+  const ai = readFileSync(new URL("../src/services/ai/AIService.js", import.meta.url), "utf8");
+  const fa = readFileSync(new URL("../src/services/phaseAService.js", import.meta.url), "utf8");
+  if (!/modeloRetirado \? \{ modeloRetirado: String\(modeloRetirado\) \}/.test(usage)) throw new Error("usage.js no guarda modeloRetirado");
+  for (const [n, t] of [["AIService", ai], ["phaseAService", fa]]) {
+    if (!/headers\.get\(["']X-AI-Model-Retirado["']\)/.test(t)) throw new Error(`${n} no lee la cabecera`);
+    if (!/modeloRetirado,\n\s+\}\);/.test(t)) throw new Error(`${n} no la pasa a logUsage`);
+  }
+});
+await check("Admin › Motor de IA no ofrece modelos de OpenAI retirados o por retirar", async () => {
+  const admin = readFileSync(new URL("../src/admin/pages/AdminIA.jsx", import.meta.url), "utf8");
+  const bloque = admin.match(/const MODEL_OPTIONS = \{\s*openai: \[([\s\S]*?)\],/)?.[1] || "";
+  const ofrecidos = [...bloque.matchAll(/value: '([^']+)'/g)].map((m) => m[1]);
+  igual(ofrecidos, ["gpt-4o"], "opciones de OpenAI");
+  for (const m of ofrecidos) if (MODELOS_RETIRADOS.openai[m]) throw new Error(`${m} está retirado`);
 });
 
 console.log(`\n${pasos} ✓ · ${fallos} ✗`);

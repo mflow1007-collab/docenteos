@@ -72,10 +72,10 @@ const ACTIVE_PROVIDERS = PROVIDER_CATALOG.filter(p => p.type === 'active')
 // ─── Modelos seleccionables por proveedor ─────────────────────────────────────
 const MODEL_OPTIONS = {
   openai: [
-    { value: 'gpt-4o',         label: 'GPT-4o (recomendado)' },
-    { value: 'gpt-4o-mini',    label: 'GPT-4o Mini (económico)' },
-    { value: 'gpt-4.1',        label: 'GPT-4.1' },
-    { value: 'gpt-5',          label: 'GPT-5 (más capaz)' },
+    // OpenAI retira GPT-5 el 2026-12-11 y GPT-4o mini y GPT-4.1 el 2027-01-14
+    // (developers.openai.com/api/docs/deprecations): ya no se ofrecen. GPT-4o, el
+    // de por defecto, también se retira el 2027-01-14; su reemplazo está por decidir.
+    { value: 'gpt-4o',         label: 'GPT-4o (por defecto · OpenAI lo retira el 14 ene 2027)' },
   ],
   abacus: [
     { value: 'gpt-4o-mini',    label: 'GPT-4o Mini vía Abacus (recomendado)' },

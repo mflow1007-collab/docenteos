@@ -101,6 +101,7 @@ export const AIService = {
     let usageReal = null; // usage exacto del proveedor, si el gateway lo emite
     let usedProvider;
     let usedModel;
+    let modeloRetirado;
 
     // ── Log de contexto (si no viene del ContextBuilder, estimar aquí) ───────
     if (import.meta.env.DEV && !_contextMeta) {
@@ -174,6 +175,7 @@ export const AIService = {
     // Proveedor y modelo usados — informados por el servidor en headers
     usedProvider = response.headers.get("X-AI-Provider") || "unknown";
     usedModel    = response.headers.get("X-AI-Model")    || "unknown";
+    modeloRetirado = response.headers.get("X-AI-Model-Retirado") || null;
 
     // ── 4. Leer el stream SSE normalizado ────────────────────────────────────
     try {
@@ -237,6 +239,7 @@ export const AIService = {
         ms,
         fromCache: false,
         exact: Boolean(usageReal),
+        modeloRetirado,
       });
     }
 
