@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { fechaRD } from "../utils/fechaRD.js";
 import { generarPlanDiario, formatearPlanDiarioHTML } from "../services/planDiarioService";
 import { leerSesion, guardarSesion } from "../services/planificacionSesionCache.js";
 import { registrarTemaEnHistorial } from "../firebase";
@@ -6,17 +7,16 @@ import { guardarPlanificacionConHilo } from "../services/planificacionDataServic
 import { EventTracker } from "../services/ai/learning/EventTracker.js";
 import { LEARNING_EVENTS, AGENT_IDS } from "../services/ai/knowledge/KnowledgeTypes.js";
 
-const hoyISO = new Date().toISOString().slice(0, 10);
-
-const DATOS_INICIALES = {
+// Se calcula al abrir el formulario (no al cargar el módulo) y en hora de República Dominicana
+const datosIniciales = () => ({
   grado: "", seccion: "", area: "", asignatura: "",
-  fecha: hoyISO, duracion: "50 min", tema: "",
+  fecha: fechaRD(), duracion: "50 min", tema: "",
   nombreDocente: "", regional: "", distrito: "",
   centro: "", codigoCentro: "",
   nivel: "", ciclo: "", modalidad: "", jornada: "",
   indicadoresTexto: "", competenciaEspecificaTexto: "", situacionAprendizajeTexto: "",
   competenciasFundamentalesSeleccionadas: [],
-};
+});
 
 export function usePlanDiario() {
   const depsRef = useRef({ estadoTemas: {}, setDialogoTema: () => {}, cargarHistorial: async () => {} });
@@ -26,7 +26,7 @@ export function usePlanDiario() {
 
   // Estado inicial desde el cache de sesión: el plan generado sobrevive
   // cuando el docente navega a otro menú y regresa.
-  const [planDiarioDatos, setPlanDiarioDatos] = useState(() => leerSesion("diario:datos", DATOS_INICIALES));
+  const [planDiarioDatos, setPlanDiarioDatos] = useState(() => leerSesion("diario:datos", datosIniciales()));
   const [planDiario, setPlanDiario] = useState(() => leerSesion("diario:resultado", null));
   const [cargandoDiario, setCargandoDiario] = useState(false);
   const [guardandoDiario, setGuardandoDiario] = useState(false);

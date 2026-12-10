@@ -11,6 +11,7 @@
  * (los recesos marcados `estimado: true` se sustituyen por las fechas
  * oficiales y se cambia estado a "oficial-pdf"). Nada más que tocar.
  */
+import { fechaRD } from "../utils/fechaRD.js";
 
 // ── Datos por año escolar ──────────────────────────────────────────────────────
 
@@ -174,7 +175,7 @@ export const diasDocenciaPrevios = (fechaISO, n = 7) => {
  * también en verano, apuntando al P1 del año entrante. PURO.
  * @returns {{ periodo, fecha, diasRestantes, anio, nivel }|null}
  */
-export const proximaEntregaReportes = (nivel = "", fechaISO = new Date().toISOString().slice(0, 10)) => {
+export const proximaEntregaReportes = (nivel = "", fechaISO = fechaRD()) => {
   const f = _iso(fechaISO);
   if (!f) return null;
   const txt = String(nivel || "").toLowerCase();
