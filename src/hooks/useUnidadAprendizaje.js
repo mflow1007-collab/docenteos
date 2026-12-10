@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { fechaRD } from "../utils/fechaRD.js";
-import { generarUnidadAprendizaje, formatearUnidadHTML, formatearGuiaMaestroHTML, planMaestroParaGuardar } from "../services/unidadAprendizajeService";
+import { generarUnidadAprendizaje, formatearUnidadHTML, formatearGuiaMaestroHTML, planMaestroParaGuardar, regenerarFaseUnidad, datosGeneracionDe } from "../services/unidadAprendizajeService";
 import { generarGuiaMaestro } from "../services/guiaMaestroService.js";
 import { cosecharGuia } from "../services/bancoGuiasService.js";
 import { leerSesion, guardarSesion } from "../services/planificacionSesionCache.js";
@@ -9,7 +9,9 @@ import { conReanudacion } from "../services/reanudacionGeneracion.js";
 import { pieDeVersion } from "../utils/buildInfo.js";
 import { auth, consultarCupoGrado, reservarCupoGrado, consultarTemaEnHistorial, registrarTemaEnHistorial } from "../firebase";
 import { esUsuarioDocenteOS } from "../utils/permisos.js";
-import { guardarPlanificacionConHilo, obtenerIndicadoresTrabajadosPrevios } from "../services/planificacionDataService.js";
+import { actualizarUnidadGuardada, datosBloqueoRegeneracion, destinoGuardadoUnidad, guardarPlanificacionConHilo, obtenerIndicadoresTrabajadosPrevios } from "../services/planificacionDataService.js";
+import { bloqueoRegenerarFase, marcarFaseRevisada } from "../utils/origenFases.js";
+import { claveCupoGrado } from "../utils/cupoGrado.js";
 import { obtenerIndicadoresDebiles } from "../services/avanceCurricularService.js";
 import { datosDiagnosticoParaGenerar } from "../services/diagnosticoIntegrationService.js";
 import { applyAuditAction } from "../services/auditAcciones.js";
@@ -45,12 +47,18 @@ export function useUnidadAprendizaje() {
   // y navegó a otro menú, al volver la encuentra intacta para consultarla.
   const [unidadDatos, setUnidadDatos] = useState(() => leerSesion("unidad:datos", datosIniciales()));
   const [unidad, setUnidad] = useState(() => leerSesion("unidad:resultado", null));
+  // Id de la planificación cargada del historial (o ya guardada en esta sesión):
+  // «Guardar» y «Ya la revisé» la ACTUALIZAN; «Guardar como nueva» crea otra.
+  const [planCargadoId, setPlanCargadoId] = useState(() => leerSesion("unidad:planId", null));
+  // «Regenerar esta fase»: { fase, estado: trabajando|bloqueada|credito|no_disponible|error, motivo }
+  const [regeneracionFase, setRegeneracionFase] = useState({ fase: null, estado: "", motivo: "" });
   const [cargandoUnidad, setCargandoUnidad] = useState(false);
   const [guardandoUnidad, setGuardandoUnidad] = useState(false);
   const [mensajeUnidad, setMensajeUnidad] = useState(null);
 
   useEffect(() => { guardarSesion("unidad:datos", unidadDatos); }, [unidadDatos]);
   useEffect(() => { guardarSesion("unidad:resultado", unidad); }, [unidad]);
+  useEffect(() => { guardarSesion("unidad:planId", planCargadoId); }, [planCargadoId]);
 
   useEffect(() => subscribeGenerationJobs((jobs) => {
     const job = jobs.find((item) => item.id === UNIDAD_JOB_ID);
@@ -62,7 +70,8 @@ export function useUnidadAprendizaje() {
     }
     if (job.status === "success") {
       setCargandoUnidad(false);
-      if (job.result) setUnidad(job.result);
+      // Unidad recién generada: todavía no es ninguna planificación guardada
+      if (job.result) { setUnidad(job.result); setPlanCargadoId(null); }
       setMensajeUnidad({ tipo: "success", texto: job.mensaje });
       return;
     }
@@ -190,10 +199,34 @@ export function useUnidadAprendizaje() {
     }
   };
 
-  const manejarGuardarUnidad = async ({ cosecharActividades = false } = {}) => {
+  // Lo que se guarda de la unidad (crear o actualizar)
+  const payloadDeUnidad = (u) => ({
+    ...u,
+    area: unidadDatos.area ?? u.area,
+    grado: unidadDatos.grado ?? u.grado,
+    metadatos: { ...u.metadatos, tema: u.metadatos?.titulo },
+    ...(u.planMaestro ? { planMaestro: planMaestroParaGuardar(u.planMaestro) } : {}),
+  });
+
+  const manejarGuardarUnidad = async ({ cosecharActividades = false, comoNueva = false } = {}) => {
     const { cargarHistorial } = depsRef.current;
     if (!unidad) return;
     setGuardandoUnidad(true);
+    // Unidad cargada (o ya guardada): se actualiza la MISMA planificación
+    const destino = destinoGuardadoUnidad({ planCargadoId, comoNueva });
+    if (destino.accion === "actualizar") {
+      try {
+        await actualizarUnidadGuardada(destino.id, payloadDeUnidad(unidad));
+        await cargarHistorial({ mostrarMensajeRecuperacion: false });
+        setMensajeUnidad({ tipo: "success", texto: "✅ Unidad actualizada (la misma planificación, sin crear una copia)" });
+      } catch (error) {
+        setMensajeUnidad({ tipo: "error", texto: `❌ ${error.message}` });
+      } finally {
+        setGuardandoUnidad(false);
+        setTimeout(() => setMensajeUnidad(null), 5000);
+      }
+      return;
+    }
     try {
       const payload = {
         ...unidad,
@@ -204,6 +237,8 @@ export function useUnidadAprendizaje() {
         ...(unidad.planMaestro ? { planMaestro: planMaestroParaGuardar(unidad.planMaestro) } : {}),
       };
       const resultadoGuardado = await guardarPlanificacionConHilo(payload, { cosecharActividades });
+      // Desde ahora «Guardar» actualiza esta planificación (no crea otra copia)
+      if (resultadoGuardado?.id) setPlanCargadoId(String(resultadoGuardado.id));
       // Banco de Guías: con el mismo consentimiento del docente, cosecha las
       // fichas de la guía YA generada (si existe). No-fatal: nunca bloquea el
       // guardado. El banco empieza apagado al servir; esto solo llena la memoria.
@@ -339,9 +374,86 @@ export function useUnidadAprendizaje() {
     await generarYAbrirGuia();
   };
 
+  /**
+   * «Ya la revisé» en una fase de base curricular. Con una planificación cargada se
+   * guarda en ella al momento; sin guardar todavía, se guardará con la unidad.
+   */
+  const manejarRevisarFase = async (numeroFase) => {
+    if (!unidad) return;
+    const revisada = marcarFaseRevisada(unidad, numeroFase);
+    setUnidad(revisada);
+    if (!planCargadoId) return;
+    try {
+      await actualizarUnidadGuardada(planCargadoId, payloadDeUnidad(revisada));
+      setMensajeUnidad({ tipo: "success", texto: `✅ Fase ${numeroFase} marcada como revisada en la unidad guardada` });
+    } catch (error) {
+      setMensajeUnidad({ tipo: "error", texto: `❌ No se pudo guardar la revisión: ${error.message}` });
+    } finally {
+      setTimeout(() => setMensajeUnidad(null), 5000);
+    }
+  };
+
+  /**
+   * «Regenerar esta fase» (fase de base curricular). Consume cupo normal del grado (o
+   * 1 crédito si está ocupado, con la confirmación del docente); no regenera si alguna
+   * clase de la fase ya se dio o tiene instrumentos aplicados; conserva claseId y fechas
+   * y guarda en la MISMA planificación si la unidad está guardada.
+   */
+  const manejarRegenerarFase = async (numeroFase, { usarCredito = false } = {}) => {
+    if (!unidad) return;
+    const datosGen = datosGeneracionDe(unidad);
+    if (!datosGen) {
+      setRegeneracionFase({ fase: numeroFase, estado: "no_disponible", motivo: "Esta unidad se generó antes de que DocenteOS guardara sus datos de generación: no se puede regenerar una fase. Revísala a mano o genera la unidad de nuevo." });
+      return;
+    }
+    setRegeneracionFase({ fase: numeroFase, estado: "trabajando", motivo: "" });
+    try {
+      if (planCargadoId) {
+        const datosBloqueo = await datosBloqueoRegeneracion(planCargadoId);
+        const bloqueo = bloqueoRegenerarFase({ unidad, numeroFase, planId: planCargadoId, ...datosBloqueo });
+        if (bloqueo.bloqueada) {
+          setRegeneracionFase({ fase: numeroFase, estado: "bloqueada", motivo: bloqueo.motivo });
+          return;
+        }
+      }
+      const datosCupo = { nivel: datosGen.nivel, grado: datosGen.grado, asignatura: datosGen.asignatura, tema: String(datosGen.tema || datosGen.titulo || "").trim() };
+      const cupo = await consultarCupoGrado(datosCupo);
+      if (cupo.estado === "bloqueado" && !usarCredito) {
+        setRegeneracionFase({
+          fase: numeroFase, estado: "credito", creditos: cupo.creditosDisponibles,
+          motivo: `El cupo de ${datosGen.asignatura} en ${datosGen.grado} está ocupado${cupo.desbloqueoEn ? ` hasta el ${cupo.desbloqueoEn.toLocaleDateString("es-DO")}` : ""}: regenerar esta fase cuesta 1 crédito (tienes ${cupo.creditosDisponibles ?? 0}).`,
+        });
+        return;
+      }
+      const reserva = await reservarCupoGrado({ ...datosCupo, seccion: datosGen.seccion, fechaInicio: datosGen.fechaInicio, numSemanas: datosGen.numSemanas, usarCredito });
+      const nueva = await regenerarFaseUnidad({
+        unidad, numeroFase,
+        cupoGeneracion: { planId: reserva.planId, clave: reserva.clave || claveCupoGrado(datosCupo) },
+        onProgress: (texto) => setMensajeUnidad({ tipo: "loading", texto }),
+      });
+      setUnidad(nueva);
+      if (planCargadoId) await actualizarUnidadGuardada(planCargadoId, payloadDeUnidad(nueva));
+      const deIA = nueva.fasesSemanales.find((f) => String(f.numero) === String(numeroFase))?.origen?.tipo !== "base_curricular";
+      setMensajeUnidad(deIA
+        ? { tipo: "success", texto: `✅ Fase ${numeroFase} regenerada por la IA${planCargadoId ? " y guardada en la misma planificación" : ""}.` }
+        : { tipo: "warning", texto: `⚠️ La IA tampoco pudo redactar la fase ${numeroFase} esta vez: sigue armada desde la malla oficial.` });
+      setRegeneracionFase({ fase: null, estado: "", motivo: "" });
+    } catch (error) {
+      setMensajeUnidad(null);
+      setRegeneracionFase({ fase: numeroFase, estado: "error", motivo: error?.message || String(error) });
+    }
+  };
+
+  /** Unidad abierta desde el historial: queda ligada a su planificación. */
+  const cargarUnidadGuardada = (contenido, planId) => {
+    setUnidad(contenido);
+    setPlanCargadoId(planId ? String(planId) : null);
+  };
+
   const manejarNuevaUnidad = () => {
     clearGenerationJob(UNIDAD_JOB_ID);
     setUnidad(null);
+    setPlanCargadoId(null);
     setMensajeUnidad(null);
     document.querySelector(".pd-form")?.scrollIntoView({ behavior: "smooth", block: "start" });
   };
@@ -380,6 +492,8 @@ export function useUnidadAprendizaje() {
     syncDeps,
     unidadDatos, setUnidadDatos,
     unidad, setUnidad,
+    planCargadoId, cargarUnidadGuardada, manejarRevisarFase,
+    manejarRegenerarFase, regeneracionFase,
     cargandoUnidad, guardandoUnidad, mensajeUnidad, setMensajeUnidad,
     manejarGenerarUnidad, manejarGenerarUnidadForzado, manejarGenerarUnidadConfirmandoTema,
     manejarGuardarUnidad, manejarDescargarUnidad,

@@ -142,6 +142,7 @@ export default function PlanificacionPage({
   const {
     unidadDatos, setUnidadDatos,
     unidad, setUnidad,
+    planCargadoId, cargarUnidadGuardada, manejarRevisarFase, manejarRegenerarFase, regeneracionFase,
     cargandoUnidad, guardandoUnidad, mensajeUnidad, setMensajeUnidad,
     manejarGenerarUnidad, manejarGenerarUnidadForzado, manejarGenerarUnidadConfirmandoTema,
     manejarGuardarUnidad, manejarDescargarUnidad,
@@ -394,7 +395,7 @@ export default function PlanificacionPage({
     return () => clearTimeout(timer);
   }, []);
 
-  const cargarFormularioDesdeHistorial = (contenido, { duplicar = false } = {}) => {
+  const cargarFormularioDesdeHistorial = (contenido, { duplicar = false, planId = null } = {}) => {
     if (!contenido) return;
 
     const contenidoNormalizado = contenido.contenido || contenido;
@@ -407,7 +408,8 @@ export default function PlanificacionPage({
 
     if (esUnidadGuardada) {
       if (!duplicar) {
-        setUnidad(contenidoNormalizado);
+        // Queda ligada a su planificación: «Guardar» la actualiza, no crea otra
+        cargarUnidadGuardada(contenidoNormalizado, planId);
         setPlanificacion(null);
       } else {
         setUnidad(null);
@@ -497,6 +499,7 @@ export default function PlanificacionPage({
     if (!planificacionPreCargada?.contenido) return;
     cargarFormularioDesdeHistorial(planificacionPreCargada.contenido, {
       duplicar: planificacionPreCargada.accion === "duplicar",
+      planId: planificacionPreCargada.id || null,
     });
     onConsumirPreCargada();
   // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -1066,7 +1069,7 @@ export default function PlanificacionPage({
     const encontrado = historialPlanificaciones.find((item) => String(item.id) === String(id));
     const contenido = encontrado?.contenido || encontrado;
     if (!contenido) return;
-    cargarFormularioDesdeHistorial(contenido, { duplicar: false });
+    cargarFormularioDesdeHistorial(contenido, { duplicar: false, planId: encontrado?.id || id });
   };
 
   const manejarDuplicarHistorial = (id) => {
@@ -2053,6 +2056,10 @@ Las actividades están planificadas para ${minClase} min. Adapta para clases de 
               onNueva={manejarNuevaUnidad}
               onAplicarAcciones={manejarAplicarAcciones}
               onEditarUnidad={setUnidad}
+              onRevisarFase={manejarRevisarFase}
+              onRegenerarFase={manejarRegenerarFase}
+              regeneracionFase={regeneracionFase}
+              esUnidadGuardada={Boolean(planCargadoId)}
               guardando={guardandoUnidad}
               mensaje={mensajeUnidad}
               onIrAModoAula={() => onIrA?.('modo-aula')}

@@ -8,6 +8,7 @@ import { useState } from "react";
 import AuditoriaModal from "./AuditoriaModal.jsx";
 import { auth } from "../firebase";
 import { esUsuarioDocenteOS } from "../utils/permisos.js";
+import { fasesDeBaseCurricular, fasesDeBaseSinRevisar, marcarFaseRevisada } from "../utils/origenFases.js";
 
 const textoSeguro = (value) => {
   if (typeof value === "string" || typeof value === "number") return String(value).trim();
@@ -19,7 +20,7 @@ const textoSeguro = (value) => {
   ].map(textoSeguro).filter(Boolean).join(" · ");
 };
 
-export default function ResultadoUnidadAprendizaje({ unidad, onGuardar, onDescargar, onVer, onVerGuia, onRegenerarGuia, onNueva, onAplicarAcciones, onEditarUnidad, guardando, mensaje, onIrAModoAula }) {
+export default function ResultadoUnidadAprendizaje({ unidad, onGuardar, onDescargar, onVer, onVerGuia, onRegenerarGuia, onNueva, onAplicarAcciones, onEditarUnidad, onRevisarFase, onRegenerarFase, regeneracionFase = null, esUnidadGuardada = false, guardando, mensaje, onIrAModoAula }) {
   const [mostrarAuditoria, setMostrarAuditoria] = useState(false);
   // Modo edición (Bloque 1): permite al docente elegir qué indicadores trabaja
   // el plan. Los cambios se elevan al padre vía onEditarUnidad para persistirlos.
@@ -28,6 +29,8 @@ export default function ResultadoUnidadAprendizaje({ unidad, onGuardar, onDescar
   // `cosechada`, para validación). Apagado por defecto — el docente decide.
   const [cosechar, setCosechar] = useState(false);
   const guardar = () => onGuardar?.({ cosecharActividades: cosechar });
+  // Unidad ya guardada: «Guardar» la actualiza; esta crea una copia aparte
+  const guardarComoNueva = () => onGuardar?.({ cosecharActividades: cosechar, comoNueva: true });
 
   if (!unidad) return null;
 
@@ -207,7 +210,11 @@ export default function ResultadoUnidadAprendizaje({ unidad, onGuardar, onDescar
       </label>
     );
   };
-  const fasesBaseCurricular = Array.isArray(unidad.fasesBaseCurricular) ? unidad.fasesBaseCurricular : [];
+  // Fases que la IA no redactó (base curricular): el aviso de arriba solo cuenta las que
+  // el docente aún no marcó como revisadas; cada fase lleva además su propio aviso.
+  const fasesBaseCurricular = fasesDeBaseSinRevisar(unidad);
+  const numerosFasesBase = new Set(fasesDeBaseCurricular(unidad).map((f) => String(f.numero)));
+  const revisadasBase = new Set(fasesDeBaseCurricular(unidad).filter((f) => f.revisada).map((f) => String(f.numero)));
   // Los avisos de redacción (regla 4.4) son ajustes de la generación que el
   // docente no puede aplicar: solo los ve el administrador. Las unidades
   // anteriores los traen dentro de «advertencias».
@@ -246,8 +253,8 @@ export default function ResultadoUnidadAprendizaje({ unidad, onGuardar, onDescar
           Revísalas y edítalas antes de usarlas en clase:
           <ul style={{ margin: "6px 0 0", paddingLeft: 18 }}>
             {fasesBaseCurricular.map((f, i) => (
-              <li key={`${f.semana}-${f.fase}-${i}`}>
-                Semana {f.semana} · Fase {f.fase}{f.nombre ? ` (${f.nombre})` : ""}
+              <li key={`${f.numero}-${i}`}>
+                Fase {f.numero}{f.nombre ? ` (${f.nombre})` : ""}
                 {f.contingenciaSinIA ? " — créditos de IA agotados" : ""}
               </li>
             ))}
@@ -286,6 +293,11 @@ export default function ResultadoUnidadAprendizaje({ unidad, onGuardar, onDescar
         <button className="save-btn" onClick={guardar} disabled={guardando}>
           {guardando ? "⏳ Guardando..." : "💾 Guardar"}
         </button>
+        {esUnidadGuardada && (
+          <button className="save-btn" onClick={guardarComoNueva} disabled={guardando} title="Crea otra planificación con esta unidad; la guardada no cambia">
+            📄 Guardar como nueva
+          </button>
+        )}
         <label
           title="Guarda las actividades nuevas de esta unidad en el Banco Pedagógico (como Cosechada) para que el equipo las valide. Apagado por defecto."
           style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: 12.5, color: "#4c1d95", cursor: "pointer" }}
@@ -545,6 +557,51 @@ export default function ResultadoUnidadAprendizaje({ unidad, onGuardar, onDescar
           <div className="ua-fase-header">
             FASE {fase.numero} — {fase.nombre}
           </div>
+          {numerosFasesBase.has(String(fase.numero)) && (
+            revisadasBase.has(String(fase.numero)) ? (
+              <div className="mensaje info" data-origen-fase="base_curricular" style={{ margin: "6px 0" }}>
+                ✓ Fase armada desde la malla oficial (sin IA) · revisada por el docente.
+              </div>
+            ) : (
+              <div className="mensaje warning" role="note" data-origen-fase="base_curricular" style={{ margin: "6px 0" }}>
+                ⚠️ <strong>Esta fase no la redactó la IA:</strong> revísala o regenérala.{" "}
+                {(onRevisarFase || onEditarUnidad) && (
+                  <button type="button" className="btn-secondary" style={{ marginLeft: 8 }}
+                    onClick={() => (onRevisarFase ? onRevisarFase(fase.numero) : onEditarUnidad(marcarFaseRevisada(unidad, fase.numero)))}>
+                    Ya la revisé
+                  </button>
+                )}
+                {onRegenerarFase && (() => {
+                  const estado = String(regeneracionFase?.fase) === String(fase.numero) ? regeneracionFase : null;
+                  const trabajando = estado?.estado === "trabajando";
+                  return (
+                    <>
+                      <button type="button" className="btn-secondary" style={{ marginLeft: 8 }}
+                        disabled={trabajando || Boolean(regeneracionFase?.estado === "trabajando")}
+                        onClick={() => onRegenerarFase(fase.numero)}>
+                        {trabajando ? "⏳ Regenerando…" : "🔁 Regenerar esta fase"}
+                      </button>
+                      {estado && ["bloqueada", "no_disponible", "error"].includes(estado.estado) && (
+                        <div role="status" data-regeneracion={estado.estado} style={{ marginTop: 6, fontWeight: 600 }}>
+                          {estado.estado === "error" ? "❌ No se pudo regenerar: " : "🚫 "}{estado.motivo}
+                        </div>
+                      )}
+                      {estado?.estado === "credito" && (
+                        <div role="status" data-regeneracion="credito" style={{ marginTop: 6 }}>
+                          {estado.motivo}{" "}
+                          {Number(estado.creditos) > 0 && (
+                            <button type="button" className="btn-secondary" onClick={() => onRegenerarFase(fase.numero, { usarCredito: true })}>
+                              Usar 1 crédito
+                            </button>
+                          )}
+                        </div>
+                      )}
+                    </>
+                  );
+                })()}
+              </div>
+            )
+          )}
           {fase.avisoIndicadores && (
             <div className="mensaje info" data-aviso-indicadores style={{ margin: "6px 0" }}>
               ℹ️ {fase.avisoIndicadores}
@@ -707,6 +764,11 @@ export default function ResultadoUnidadAprendizaje({ unidad, onGuardar, onDescar
         <button className="save-btn" onClick={guardar} disabled={guardando}>
           {guardando ? "⏳ Guardando..." : "💾 Guardar"}
         </button>
+        {esUnidadGuardada && (
+          <button className="save-btn" onClick={guardarComoNueva} disabled={guardando} title="Crea otra planificación con esta unidad; la guardada no cambia">
+            📄 Guardar como nueva
+          </button>
+        )}
         <button className="export-btn" onClick={onDescargar}>🖨️ Guardar como PDF</button>
         <button className="export-btn ua-ver-btn" onClick={onVer}>👁️ Ver PDF</button>
         {onVerGuia && <button className="export-btn" onClick={onVerGuia} title="Guion de aula detallado, clase por clase">{unidad?.guiaMaestro?.fichas?.length ? "👁️ Ver guía" : "📖 Guía del Maestro"}</button>}

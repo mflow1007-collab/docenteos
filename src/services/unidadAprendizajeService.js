@@ -5088,6 +5088,25 @@ const _generarFasesConIA = async (
     const semanasFase = [...new Set(fase.dias.map((d) => d.semana).filter(Boolean))];
     const temasFase = _temasDeSemanas(rutaCurricular, semanasFase);
     const semanaGeneracion = rutaPlanMaestro ? fase.numero : (semanasFase[0] || fase.numero);
+    // «Regenerar esta fase»: las demás se copian de la unidad guardada (sin IA) y alimentan
+    // la memoria, para que la fase regenerada no repita lo que ya hacen las otras.
+    if (contexto.regeneracion && String(fase.numero) !== String(contexto.regeneracion.soloFase)) {
+      const previa = (contexto.regeneracion.fasesPrevias || []).find((f) => String(f?.numero) === String(fase.numero));
+      if (!previa || (previa.dias || []).length !== numClases) {
+        throw new Error(`No se puede regenerar: la fase ${fase.numero} guardada no coincide con la estructura de la unidad.`);
+      }
+      const diasNuevos = fase.dias.map((d, i) => ({ ...d, ...previa.dias[i] }));
+      Object.assign(fase, previa, { dias: diasNuevos });
+      memoriaAcumulada.push(...diasNuevos.map((d, i) => ({
+        semana: semanaGeneracion,
+        dia: d.numeroGlobal || i + 1,
+        aporteProducto: d.aporteProducto || "",
+        actividadCLT: d.actividadCLT || null,
+        momentos: d.momentos || [],
+      })));
+      globalOffset += numClases;
+      continue;
+    }
     const temaTrabajoSemana = obtenerTemaSemana(Number(semanaGeneracion || 1), rutaCurricular?.distribucion)
       || temasFase[0]
       || tema;
@@ -5263,8 +5282,21 @@ const _generarFasesConIA = async (
     }
     productoFinalNombreActual = specFase.productoFinalNombre || weekPlan.productoFinalNombre || productoFinalNombreActual;
 
+    // Origen de la fase y de sus clases, GUARDADO en la unidad (antes solo vivía en
+    // _origenComposicion, que se perdía al guardar): la vista y Modo Aula lo muestran.
+    const origenTipo = weekPlan._origenComposicion === "base_curricular" ? "base_curricular" : "ia";
+    const entradaBase = origenTipo === "base_curricular"
+      ? fasesBaseCurricular.find((b) => String(b.fase) === String(fase.numero) && String(b.semana) === String(semanaGeneracion))
+      : null;
+    fase.origen = {
+      tipo: origenTipo,
+      generadaEn: new Date().toISOString(),
+      ...(entradaBase ? { motivo: entradaBase.motivo || "" } : {}),
+    };
+
     weekPlan.clases.slice(0, numClases).forEach((aiClase, i) => {
       const dia = fase.dias[i];
+      dia.origen = origenTipo;
       if (!dia) {
         throw new Error(`R3: clase IA ${i + 1} de la semana ${fase.numero} sin día calendario correspondiente`);
       }
@@ -5655,6 +5687,86 @@ export const prepararMapaClases = ({ datos, mallaPayload, asignatura, numSemanas
   return { ...r, mapa, avisos: mapa.avisos, modalidad: mapa.filas.find((f) => f.modalidad)?.modalidad || "" };
 };
 
+/** Datos del formulario que permiten volver a generar una fase (sin funciones ni cupo). PURO. */
+export const datosGeneracionParaGuardar = (datos = {}) => {
+  // eslint-disable-next-line no-unused-vars
+  const { onProgress, cupoGeneracion, regeneracion, ...resto } = datos || {};
+  try {
+    return JSON.stringify(resto, (_k, v) => (typeof v === "function" ? undefined : v));
+  } catch {
+    return "";
+  }
+};
+
+/** Datos de generación de una unidad guardada, o null si se generó antes de guardarlos. PURO. */
+export const datosGeneracionDe = (unidad = {}) => {
+  try {
+    const d = JSON.parse(String(unidad?.datosGeneracionJSON || ""));
+    return d && typeof d === "object" ? d : null;
+  } catch {
+    return null;
+  }
+};
+
+/**
+ * La unidad con UNA fase sustituida por la regenerada. De la fase nueva se toma el
+ * contenido; de la guardada, la identidad de cada clase (número, semana, día y hora del
+ * calendario). La fase sale de fasesBaseCurricular si ahora la redactó la IA, y queda
+ * anotada en fasesRegeneradas. PURO.
+ */
+export const sustituirFaseRegenerada = (unidad = {}, faseNueva = {}, numeroFase, ahora = new Date().toISOString()) => {
+  const n = String(numeroFase);
+  const guardada = (unidad.fasesSemanales || []).find((f) => String(f?.numero) === n);
+  if (!guardada) throw new Error(`La unidad no tiene la fase ${n}.`);
+  if ((faseNueva.dias || []).length !== (guardada.dias || []).length) {
+    throw new Error(`La fase ${n} regenerada no tiene las mismas clases que la guardada.`);
+  }
+  const IDENTIDAD = ["numero", "numeroGlobal", "numeroEnSemana", "semana", "diaCalendario", "hora", "mostrarHora"];
+  const fase = {
+    ...faseNueva,
+    numero: guardada.numero,
+    dias: faseNueva.dias.map((d, i) => {
+      const previo = guardada.dias[i] || {};
+      const identidad = Object.fromEntries(IDENTIDAD.filter((k) => previo[k] !== undefined).map((k) => [k, previo[k]]));
+      return { ...d, ...identidad };
+    }),
+  };
+  const sigueDeBase = fase.origen?.tipo === "base_curricular";
+  const motivoAnterior = guardada.origen?.motivo
+    || (unidad.fasesBaseCurricular || []).find((b) => String(b?.fase) === n)?.motivo || "";
+  return {
+    ...unidad,
+    fasesSemanales: (unidad.fasesSemanales || []).map((f) => (String(f?.numero) === n ? fase : f)),
+    fasesBaseCurricular: sigueDeBase
+      ? (unidad.fasesBaseCurricular || [])
+      : (unidad.fasesBaseCurricular || []).filter((b) => String(b?.fase) !== n),
+    fasesRegeneradas: [...(unidad.fasesRegeneradas || []), {
+      fase: guardada.numero, fecha: ahora, resultado: sigueDeBase ? "base_curricular" : "ia", motivoAnterior: String(motivoAnterior).slice(0, 300),
+    }],
+  };
+};
+
+/**
+ * «Regenerar esta fase»: vuelve a generar la unidad con los MISMOS datos, pero la IA solo
+ * redacta esa fase (las demás se copian de la guardada). Devuelve la unidad con la fase
+ * sustituida. Error si la unidad se generó antes de guardar sus datos de generación.
+ */
+export const regenerarFaseUnidad = async ({ unidad, numeroFase, cupoGeneracion = null, onProgress = null } = {}) => {
+  const datos = datosGeneracionDe(unidad);
+  if (!datos) {
+    throw new Error("Esta unidad se generó antes de que DocenteOS guardara sus datos de generación: no se puede regenerar una fase. Revísala a mano o genera la unidad de nuevo.");
+  }
+  const nueva = await generarUnidadAprendizaje({
+    ...datos,
+    cupoGeneracion,
+    onProgress,
+    regeneracion: { soloFase: numeroFase, fasesPrevias: unidad.fasesSemanales || [] },
+  });
+  const faseNueva = (nueva.fasesSemanales || []).find((f) => String(f?.numero) === String(numeroFase));
+  if (!faseNueva) throw new Error(`La regeneración no devolvió la fase ${numeroFase}.`);
+  return sustituirFaseRegenerada(unidad, faseNueva, numeroFase);
+};
+
 export const generarUnidadAprendizaje = async (datosFormulario) => {
   // Mapa de clases: una sola ficha de modalidad y alcance para cabecera, clases y anexos.
   const datos = debeUsarMapaClases({ datos: datosFormulario, asignatura: datosFormulario?.asignatura })
@@ -5690,6 +5802,9 @@ export const generarUnidadAprendizaje = async (datosFormulario) => {
     // Etapa E: { planId, clave } del cupo reservado; viaja a cada lote del gateway
     cupoGeneracion = null,
     onProgress = null,
+    // «Regenerar esta fase»: { soloFase, fasesPrevias } — las demás fases se toman de
+    // la unidad guardada, sin IA (regenerarFaseUnidad)
+    regeneracion = null,
   } = datos;
 
   // Normalizar horario
@@ -6114,6 +6229,7 @@ export const generarUnidadAprendizaje = async (datosFormulario) => {
       fasesEstrategia, // R11 — nombres de fase oficiales (o null → genéricos)
       // Etapa 5 — plan maestro con un contrato por fase (null → motor anterior)
       planMaestro: rutaPlanMaestro,
+      regeneracion,
       // Si el docente escribió su propio producto, ese nombre MANDA y la IA
       // no propone otro; el nombre generado solo sustituye el genérico.
       productoPropio: productoFinalTexto ? producto : "",
@@ -6287,6 +6403,9 @@ export const generarUnidadAprendizaje = async (datosFormulario) => {
     // proveedor falla, la unidad sigue entregándose con base curricular.
     advertencias: [...advertencias, ...advertenciasIA],
     fasesBaseCurricular,
+    // Lo que pidió el docente, para «Regenerar esta fase» (texto JSON: el plan maestro
+    // trae listas anidadas, que Firestore no admite)
+    datosGeneracionJSON: datosGeneracionParaGuardar(datos),
     // Etapa 5 — copia compacta del plan maestro con el que se redactó la unidad
     // (fases, entregas, secciones, indicadores y semilla) y la ampliación de
     // DocenteOS, separada del contenido oficial (regla 4.6).

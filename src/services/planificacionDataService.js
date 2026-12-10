@@ -13,11 +13,12 @@
  * gradual, Fase 13).
  */
 
-import { doc, setDoc, updateDoc, serverTimestamp } from "firebase/firestore";
+import { doc, getDoc, setDoc, updateDoc, serverTimestamp } from "firebase/firestore";
 import {
   db,
   auth,
   guardarPlanificacionDetallada,
+  actualizarPlanificacionDetallada,
   obtenerPlanificacionesDetalladas,
   obtenerCursos,
 } from "../firebase.js";
@@ -25,7 +26,7 @@ import { getCurricularContentForUnit } from "./bancoConocimientoService.js";
 import { construirCapaCurricular, normalizarTexto, puntuarCursoParaPlan, UMBRAL_CURSO_PLAN } from "./hiloPedagogico.js";
 import { construirCopiaDePlan, cursoIdDePlan } from "./planCurso.js";
 import { generarAspectosRegistroDesdePlanificacion } from "./registroService.js";
-import { crearInstrumentosPlaneadosDesdePlan } from "./instrumentosService.js";
+import { crearInstrumentosPlaneadosDesdePlan, obtenerResultadosPorPlanificacion } from "./instrumentosService.js";
 import { guardarActividadesDePlan } from "./actividadesService.js";
 import { cosecharSecuenciaDeUnidad } from "./bancoAprendizajeService.js";
 import { cosecharActividadesDeUnidad } from "./cosechaActividadesService.js";
@@ -230,6 +231,88 @@ export const crearPlanificacion = async (planificacion, { cursoId = "" } = {}) =
     capaCurricular ? { capaCurricular, cursoId: capaCurricular.cursoId } : {}
   );
   return { ...resultado, capaCurricular, advertencias };
+};
+
+// ─── Unidad cargada: se actualiza la MISMA planificación ──────────────────────
+
+/**
+ * ¿Guardar crea una planificación nueva o actualiza la cargada? Con un plan cargado
+ * (o ya guardado en esta sesión) se actualiza; «Guardar como nueva» crea una copia. PURO.
+ * @returns {{ accion: "actualizar", id: string } | { accion: "crear" }}
+ */
+export const destinoGuardadoUnidad = ({ planCargadoId = null, comoNueva = false } = {}) => (
+  planCargadoId && !comoNueva ? { accion: "actualizar", id: String(planCargadoId) } : { accion: "crear" }
+);
+
+// Lo que el aula y el registro ya usan de la capa guardada y no sale del contenido
+const CAMPOS_CAPA_CONSERVADOS = ["cursoId", "estado", "seccion", "planOrigenId", "docenteId"];
+
+/**
+ * Capa curricular recalculada desde el contenido, pero CONSERVANDO de la guardada los
+ * claseId, las fechas y los datos de vínculo (curso, sección, estado, copia): de ellos
+ * dependen la asistencia, las evidencias, los instrumentos y las notas. PURO.
+ */
+export const fusionarCapaConservando = (guardada, nueva) => {
+  if (!guardada) return nueva || null;
+  if (!nueva) return guardada;
+  const porNumero = new Map((guardada.clases || []).map((c) => [Number(c.numeroClase), c]));
+  const conservados = Object.fromEntries(CAMPOS_CAPA_CONSERVADOS
+    .filter((k) => guardada[k] !== undefined && guardada[k] !== null && guardada[k] !== "")
+    .map((k) => [k, guardada[k]]));
+  return {
+    ...nueva,
+    ...conservados,
+    clases: (nueva.clases || []).map((clase) => {
+      const previa = porNumero.get(Number(clase.numeroClase));
+      if (!previa) return clase;
+      return {
+        ...clase,
+        claseId: previa.claseId,
+        fechaSugerida: previa.fechaSugerida,
+        advertenciaCalendario: previa.advertenciaCalendario,
+        ...(previa.nombreDia ? { nombreDia: previa.nombreDia } : {}),
+      };
+    }),
+  };
+};
+
+/**
+ * Actualiza una unidad YA GUARDADA (la cargada del historial): el contenido y la capa
+ * curricular recalculada sin tocar claseId ni fechas. No crea otra planificación.
+ */
+export const actualizarUnidadGuardada = async (planificacionId, unidad) => {
+  if (!planificacionId) throw new Error("Falta el id de la planificación que se actualiza.");
+  let capaGuardada = null;
+  if (db && auth?.currentUser && !String(planificacionId).startsWith("local_")) {
+    const snap = await getDoc(doc(db, "planificaciones", String(planificacionId)));
+    if (!snap.exists()) throw new Error("La planificación guardada ya no existe: usa «Guardar como nueva».");
+    capaGuardada = snap.data()?.capaCurricular || null;
+  }
+  const capaNueva = await construirCapaCurricularParaPlan(unidad, { cursoId: capaGuardada?.cursoId || "" });
+  const meta = unidad?.metadatos || {};
+  return actualizarPlanificacionDetallada(String(planificacionId), {
+    contenido: unidad,
+    capaCurricular: fusionarCapaConservando(capaGuardada, capaNueva),
+    ...(meta.tema || meta.titulo ? { tema: meta.tema || meta.titulo } : {}),
+  });
+};
+
+/**
+ * Lo que decide si una fase de una unidad GUARDADA se puede regenerar: su capa
+ * curricular (claseId), las clases dadas del curso y los resultados de instrumentos.
+ */
+export const datosBloqueoRegeneracion = async (planificacionId) => {
+  if (!planificacionId || !db || !auth?.currentUser) return { capa: null, clasesDadas: [], resultados: [] };
+  const snap = await getDoc(doc(db, "planificaciones", String(planificacionId)));
+  const capa = snap.exists() ? snap.data()?.capaCurricular || null : null;
+  const cursoId = capa?.cursoId || (snap.exists() ? snap.data()?.cursoId : "") || "";
+  let clasesDadas = [];
+  if (cursoId) {
+    const curso = await getDoc(doc(db, "usuarios", auth.currentUser.uid, "cursos", String(cursoId)));
+    clasesDadas = curso.exists() && Array.isArray(curso.data()?.clasesDadas) ? curso.data().clasesDadas : [];
+  }
+  const resultados = await obtenerResultadosPorPlanificacion(planificacionId);
+  return { capa, clasesDadas, resultados };
 };
 
 /**

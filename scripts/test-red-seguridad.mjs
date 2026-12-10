@@ -142,7 +142,8 @@ await check("la base curricular registra la caída en el resultado y en aiLogs",
 
 await check("la vista de la unidad muestra todos los avisos y las fases sin IA", () => {
   const src = leer("src/components/ResultadoUnidadAprendizaje.jsx");
-  if (!src.includes("unidad.fasesBaseCurricular")) throw new Error("no lee fasesBaseCurricular");
+  // Lee fasesBaseCurricular directamente o con origenFases.js (que la usa para las unidades antiguas)
+  if (!src.includes("unidad.fasesBaseCurricular") && !/fasesDeBaseSinRevisar\(unidad\)/.test(src)) throw new Error("no lee fasesBaseCurricular");
   if (!src.includes("avisosGeneracion.map(")) throw new Error("no lista todos los avisos");
 });
 

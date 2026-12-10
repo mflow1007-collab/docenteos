@@ -386,6 +386,8 @@ const construirClase = ({
     nombreDia,
     fechaSugerida,
     advertenciaCalendario: advertenciaCalendario(fechaSugerida),
+    // Clase armada desde la base curricular (la IA no la redactó): Modo Aula la marca
+    ...(dia.origen === "base_curricular" ? { origen: "base_curricular" } : {}),
     titulo: dia.tituloDia || dia.titulo || `Clase ${numeroClase}`,
     intencionPedagogica: dia.intencionPedagogica || "",
     actividades,
