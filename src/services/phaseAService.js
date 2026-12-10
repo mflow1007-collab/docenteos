@@ -724,8 +724,26 @@ const _normTextoFoco = (s) => String(s || '')
   .trim();
 
 // "Presente simple para hablar sobre rutinas (I wake up…)" → "Presente simple"
+// Corta en « para », «(», «:», «;» o «·» (como nombreCortoEstructuraLocal de
+// unidadAprendizajeService): las mallas de Francés escriben «Etiqueta: ejemplo.»
+// («Afirmativas: Anne parle espagnol.») y antes el nombre se quedaba con el ejemplo,
+// así que el validador del foco exigía copiar el ejemplo de la malla palabra por palabra.
 export const nombreCortoEstructura = (estructura) =>
-  String(estructura || '').split(/\s+para\s+|\(/)[0].replace(/[:.]+$/, '').trim();
+  String(estructura || '').split(/\s+para\s+|\s*[·:;(]/)[0].replace(/[.,;:\s]+$/, '').trim();
+
+// Comparación del foco sin puntuación ni apóstrofos («ne/n’ ... pas» = «ne n pas»).
+const _claveFoco = (s) => _normTextoFoco(s).replace(/[^a-z0-9]+/g, ' ').trim();
+
+/** Nombres de estructura del bloque que cuentan para el foco (≥ 4 letras). PURO. */
+export const nombresFocoBloque = (focoGram = []) => focoGram.map(nombreCortoEstructura).filter((n) => n.length >= 4);
+
+/** ¿El foco lingüístico del día declara alguna estructura del bloque? PURO. */
+export const focoCorrespondeAlBloque = (focoLinguistico, focoGram = []) => {
+  const nombres = nombresFocoBloque(focoGram);
+  if (!nombres.length) return true;
+  const focoDia = _claveFoco(focoLinguistico);
+  return nombres.some((n) => _claveFoco(n) && focoDia.includes(_claveFoco(n)));
+};
 
 // ─── Producto nombrado, aportes, técnica CLT y evidencias evaluables ─────────
 
@@ -741,8 +759,8 @@ const PRODUCTO_GENERICO = [
 // ni antes de «é», y «menú» o «élèves» nunca coincidían (2026-11-02: una unidad
 // de 12 clases falló al final por R11 con «… Booklet — menú comentado…»).
 // booklet/álbum/livret/cuadernillo: el modo rápido sugiere «<título> Booklet».
-const PRODUCTO_FORMATO_RE = /(?<![\p{L}\p{N}])(gu[ií]a|guide|mapa|map|recorrido|tour|diario|journal|bolet[ií]n|bulletin|campa[nñ]a|campaign|men[uú]|menu|podcast|video|afiche|affiche|poster|mural|maqueta|modelo|model|revista|magazine|folleto|brochure|booklet|[aá]lbum|album|livret|cuadernillo|debate|programa|program|informe|report|presentaci[oó]n|pr[eé]sentation|exposici[oó]n|exhibition|obra|dramatizaci[oó]n|dramatization|manual|cat[aá]logo|catalog|circuito|prototipo)(?![\p{L}\p{N}])/iu;
-const PRODUCTO_AUDIENCIA_RE = /(?<![\p{L}\p{N}])(estudiantes?|students?|[ée]l[eè]ves?|familias?|families|comunidad|community|communaut[eé]|visitantes?|visitors?|curso|class|centro educativo|p[uú]blico|audience|viajeros?|travelers?|usuarios?|lectores?|oyentes?)(?![\p{L}\p{N}])/iu;
+const PRODUCTO_FORMATO_RE = /(?<![\p{L}\p{N}])(gu[ií]a|guide|mapa|map|recorrido|tour|diario|journal|bolet[ií]n|bulletin|campa[nñ]a|campaign|men[uú]|menu|podcast|video|afiche|affiche|poster|mural|maqueta|modelo|model|revista|magazine|folleto|brochure|booklet|[aá]lbum|album|livret|cuadernillo|debate|programa|program|informe|report|presentaci[oó]n|pr[eé]sentation|exposici[oó]n|exhibition|obra|dramatizaci[oó]n|dramatization|manual|cat[aá]logo|catalog|circuito|prototipo|galer[ií]a|galerie|gallery|fichas?|fiches?|carnet|dossier|recueil|expositions?|bandes?\s+dessin[ée]es?|c[oó]mics?|comic|blog|entrevistas?|interviews?|encuestas?|enqu[eê]tes?|sondages?|saynètes?|sketch|jeu\s+de\s+r[oô]le)(?![\p{L}\p{N}])/iu;
+const PRODUCTO_AUDIENCIA_RE = /(?<![\p{L}\p{N}])(estudiantes?|students?|[ée]l[eè]ves?|familias?|families|familles?|parents|camarades|comunidad|community|communaut[eé]|visitantes?|visitors?|curso|class|centro educativo|p[uú]blico|audience|viajeros?|travelers?|usuarios?|lectores?|oyentes?)(?![\p{L}\p{N}])/iu;
 const PRODUCTO_ESTRUCTURADO_RE = /^(.+?)\s+—\s+(.+?)\s+para\s+(.+?),\s+dirigida\s+a\s+(.+?);\s+socializaci[oó]n:\s+(.+?)\.?$/i;
 
 const PRODUCT_RULES_BY_TOPIC = [
@@ -1267,10 +1285,9 @@ export function validateBatch(data, durMin, count, focoGram = [], opts = {}) {
     // inventada. (Bloque introductorio sin foco o clase de apropiación → sin
     // restricción.)
     if (focoGram.length && !esApropiacion) {
-      const nombres = focoGram.map(nombreCortoEstructura).filter((n) => n.length >= 4);
+      const nombres = nombresFocoBloque(focoGram);
       if (nombres.length) {
-        const focoDia = _normTextoFoco(clase.focoLinguistico);
-        if (!nombres.some((n) => focoDia.includes(_normTextoFoco(n)))) {
+        if (!focoCorrespondeAlBloque(clase.focoLinguistico, focoGram)) {
           throw new Error(
             `Foco: clase ${idx + 1} — focoLinguistico "${String(clase.focoLinguistico).slice(0, 60)}…" no corresponde a ninguna estructura del foco del bloque (${nombres.join(' · ')})`,
           );
@@ -2863,7 +2880,12 @@ const _vocabTexto = (v) => String(v || '').replace(/^[^:]+:\s*/, '').trim();
 // Reordena + enriquece el vocabulario según el campo semántico del producto/tema.
 // Devuelve la lista priorizada (afines primero) y, si hay campo activo, con el
 // vocab curado AÑADIDO al frente (sin duplicar lo que la malla ya trae).
-export const priorizarYEnriquecerVocabulario = ({ vocabMalla = [], producto = '', tema = '', limite = 20 }) => {
+// Las listas curadas (enriquece / enriqueceGram) están en INGLÉS: solo se añaden a una
+// unidad de Inglés. En otra asignatura (Francés) se reordena lo de la malla y no se
+// añade nada (antes entraban «Can / may / could»… en unidades de Francés).
+const _esIngles = (asignatura = '') => /ingl[eé]s|english/i.test(String(asignatura || ''));
+
+export const priorizarYEnriquecerVocabulario = ({ vocabMalla = [], producto = '', tema = '', limite = 20, asignatura = '' }) => {
   const base = (Array.isArray(vocabMalla) ? vocabMalla : []).map((v) => String(v || '').trim()).filter(Boolean);
   // Malla vacía: NO enriquecer. Una malla sin vocabulario suele indicar un fallo
   // de carga, no una oportunidad de inventar; mejor devolver vacío y que el resto
@@ -2881,7 +2903,7 @@ export const priorizarYEnriquecerVocabulario = ({ vocabMalla = [], producto = ''
   const yaPresente = (item) => base.some((v) =>
     _normTextoFoco(_vocabTexto(v)).includes(_normTextoFoco(_vocabTexto(item)).slice(0, 12))
   );
-  const nuevos = campo.enriquece.filter((item) => !yaPresente(item));
+  const nuevos = _esIngles(asignatura) ? campo.enriquece.filter((item) => !yaPresente(item)) : [];
 
   // Afines de la malla primero, luego el vocab enriquecido, luego el resto.
   // Así `tomarVentana` (que arranca en índice 0) sirve primero lo que el
@@ -2895,7 +2917,7 @@ export const priorizarYEnriquecerVocabulario = ({ vocabMalla = [], producto = ''
 // toma las primeras del slice, así que sin reordenar, la gramática del día nunca
 // es la que el producto necesita (Can/may/could, preposiciones de lugar). Esto
 // sube al frente la gramática AFÍN al campo y la enriquece; sin campo claro, no toca.
-export const priorizarYEnriquecerGramatica = ({ gramaticaMalla = [], producto = '', tema = '', limite = 6 }) => {
+export const priorizarYEnriquecerGramatica = ({ gramaticaMalla = [], producto = '', tema = '', limite = 6, asignatura = '' }) => {
   const base = (Array.isArray(gramaticaMalla) ? gramaticaMalla : []).map((g) => String(g || '').trim()).filter(Boolean);
   if (!base.length) return [];
   const señal = _normTextoFoco(`${producto} ${tema}`);
@@ -2907,7 +2929,7 @@ export const priorizarYEnriquecerGramatica = ({ gramaticaMalla = [], producto = 
   const yaPresente = (item) => base.some((g) =>
     _normTextoFoco(g).includes(_normTextoFoco(item).slice(0, 14))
   );
-  const nuevos = (campo.enriqueceGram || []).filter((item) => !yaPresente(item));
+  const nuevos = _esIngles(asignatura) ? (campo.enriqueceGram || []).filter((item) => !yaPresente(item)) : [];
   // Afines de la malla primero, luego las curadas, luego el resto. El slice final
   // garantiza que las primeras ~6 (que usa el día) sean las del producto.
   return [...afines, ...nuevos, ...resto].slice(0, limite);
@@ -2996,6 +3018,7 @@ export const buildEspecificacionCurricular = ({
         producto,
         tema: titulo,
         limite: 20,
+        asignatura: area,
       }),
       // FASE 6 · P3 — gramática priorizada por afinidad al producto (Can/may/could,
       // preposiciones de lugar para una guía de orientación) y enriquecida, en vez
@@ -3005,6 +3028,7 @@ export const buildEspecificacionCurricular = ({
         producto,
         tema: titulo,
         limite: 6,
+        asignatura: area,
       }),
       // Procedimentales/funcionales AFINES al tema: todos los que trajo la
       // malla (hasta 10), no un recorte que pierda contenidos oficiales
