@@ -8,7 +8,8 @@ import { conReanudacion } from "../services/reanudacionGeneracion.js";
 import { pieDeVersion } from "../utils/buildInfo.js";
 import { auth, consultarCupoGrado, reservarCupoGrado, consultarTemaEnHistorial, registrarTemaEnHistorial } from "../firebase";
 import { esUsuarioDocenteOS } from "../utils/permisos.js";
-import { guardarPlanificacionConHilo, obtenerIndicadoresTrabajadosPrevios } from "../services/planificacionDataService.js";
+import { actualizarUnidadGuardada, destinoGuardadoUnidad, guardarPlanificacionConHilo, obtenerIndicadoresTrabajadosPrevios } from "../services/planificacionDataService.js";
+import { marcarFaseRevisada } from "../utils/origenFases.js";
 import { obtenerIndicadoresDebiles } from "../services/avanceCurricularService.js";
 import { datosDiagnosticoParaGenerar } from "../services/diagnosticoIntegrationService.js";
 import { applyAuditAction } from "../services/auditAcciones.js";
@@ -44,12 +45,16 @@ export function useUnidadAprendizaje() {
   // y navegó a otro menú, al volver la encuentra intacta para consultarla.
   const [unidadDatos, setUnidadDatos] = useState(() => leerSesion("unidad:datos", DATOS_INICIALES));
   const [unidad, setUnidad] = useState(() => leerSesion("unidad:resultado", null));
+  // Id de la planificación cargada del historial (o ya guardada en esta sesión):
+  // «Guardar» y «Ya la revisé» la ACTUALIZAN; «Guardar como nueva» crea otra.
+  const [planCargadoId, setPlanCargadoId] = useState(() => leerSesion("unidad:planId", null));
   const [cargandoUnidad, setCargandoUnidad] = useState(false);
   const [guardandoUnidad, setGuardandoUnidad] = useState(false);
   const [mensajeUnidad, setMensajeUnidad] = useState(null);
 
   useEffect(() => { guardarSesion("unidad:datos", unidadDatos); }, [unidadDatos]);
   useEffect(() => { guardarSesion("unidad:resultado", unidad); }, [unidad]);
+  useEffect(() => { guardarSesion("unidad:planId", planCargadoId); }, [planCargadoId]);
 
   useEffect(() => subscribeGenerationJobs((jobs) => {
     const job = jobs.find((item) => item.id === UNIDAD_JOB_ID);
@@ -61,7 +66,8 @@ export function useUnidadAprendizaje() {
     }
     if (job.status === "success") {
       setCargandoUnidad(false);
-      if (job.result) setUnidad(job.result);
+      // Unidad recién generada: todavía no es ninguna planificación guardada
+      if (job.result) { setUnidad(job.result); setPlanCargadoId(null); }
       setMensajeUnidad({ tipo: "success", texto: job.mensaje });
       return;
     }
@@ -189,10 +195,34 @@ export function useUnidadAprendizaje() {
     }
   };
 
-  const manejarGuardarUnidad = async ({ cosecharActividades = false } = {}) => {
+  // Lo que se guarda de la unidad (crear o actualizar)
+  const payloadDeUnidad = (u) => ({
+    ...u,
+    area: unidadDatos.area ?? u.area,
+    grado: unidadDatos.grado ?? u.grado,
+    metadatos: { ...u.metadatos, tema: u.metadatos?.titulo },
+    ...(u.planMaestro ? { planMaestro: planMaestroParaGuardar(u.planMaestro) } : {}),
+  });
+
+  const manejarGuardarUnidad = async ({ cosecharActividades = false, comoNueva = false } = {}) => {
     const { cargarHistorial } = depsRef.current;
     if (!unidad) return;
     setGuardandoUnidad(true);
+    // Unidad cargada (o ya guardada): se actualiza la MISMA planificación
+    const destino = destinoGuardadoUnidad({ planCargadoId, comoNueva });
+    if (destino.accion === "actualizar") {
+      try {
+        await actualizarUnidadGuardada(destino.id, payloadDeUnidad(unidad));
+        await cargarHistorial({ mostrarMensajeRecuperacion: false });
+        setMensajeUnidad({ tipo: "success", texto: "✅ Unidad actualizada (la misma planificación, sin crear una copia)" });
+      } catch (error) {
+        setMensajeUnidad({ tipo: "error", texto: `❌ ${error.message}` });
+      } finally {
+        setGuardandoUnidad(false);
+        setTimeout(() => setMensajeUnidad(null), 5000);
+      }
+      return;
+    }
     try {
       const payload = {
         ...unidad,
@@ -203,6 +233,8 @@ export function useUnidadAprendizaje() {
         ...(unidad.planMaestro ? { planMaestro: planMaestroParaGuardar(unidad.planMaestro) } : {}),
       };
       const resultadoGuardado = await guardarPlanificacionConHilo(payload, { cosecharActividades });
+      // Desde ahora «Guardar» actualiza esta planificación (no crea otra copia)
+      if (resultadoGuardado?.id) setPlanCargadoId(String(resultadoGuardado.id));
       // Banco de Guías: con el mismo consentimiento del docente, cosecha las
       // fichas de la guía YA generada (si existe). No-fatal: nunca bloquea el
       // guardado. El banco empieza apagado al servir; esto solo llena la memoria.
@@ -338,9 +370,35 @@ export function useUnidadAprendizaje() {
     await generarYAbrirGuia();
   };
 
+  /**
+   * «Ya la revisé» en una fase de base curricular. Con una planificación cargada se
+   * guarda en ella al momento; sin guardar todavía, se guardará con la unidad.
+   */
+  const manejarRevisarFase = async (numeroFase) => {
+    if (!unidad) return;
+    const revisada = marcarFaseRevisada(unidad, numeroFase);
+    setUnidad(revisada);
+    if (!planCargadoId) return;
+    try {
+      await actualizarUnidadGuardada(planCargadoId, payloadDeUnidad(revisada));
+      setMensajeUnidad({ tipo: "success", texto: `✅ Fase ${numeroFase} marcada como revisada en la unidad guardada` });
+    } catch (error) {
+      setMensajeUnidad({ tipo: "error", texto: `❌ No se pudo guardar la revisión: ${error.message}` });
+    } finally {
+      setTimeout(() => setMensajeUnidad(null), 5000);
+    }
+  };
+
+  /** Unidad abierta desde el historial: queda ligada a su planificación. */
+  const cargarUnidadGuardada = (contenido, planId) => {
+    setUnidad(contenido);
+    setPlanCargadoId(planId ? String(planId) : null);
+  };
+
   const manejarNuevaUnidad = () => {
     clearGenerationJob(UNIDAD_JOB_ID);
     setUnidad(null);
+    setPlanCargadoId(null);
     setMensajeUnidad(null);
     document.querySelector(".pd-form")?.scrollIntoView({ behavior: "smooth", block: "start" });
   };
@@ -379,6 +437,7 @@ export function useUnidadAprendizaje() {
     syncDeps,
     unidadDatos, setUnidadDatos,
     unidad, setUnidad,
+    planCargadoId, cargarUnidadGuardada, manejarRevisarFase,
     cargandoUnidad, guardandoUnidad, mensajeUnidad, setMensajeUnidad,
     manejarGenerarUnidad, manejarGenerarUnidadForzado, manejarGenerarUnidadConfirmandoTema,
     manejarGuardarUnidad, manejarDescargarUnidad,

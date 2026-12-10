@@ -178,6 +178,7 @@ const STUBS = {
     export const obtenerCursos = async () => ({ data: g.cursos });
     export const obtenerSesionesPlan = async () => ({ success: true, data: [] });
     export const guardarPlanificacionDetallada = async (contenido, extra) => { const id = "copia" + (++g.n); g.almacen.set("planificaciones/" + id, structuredClone({ contenido, ...extra })); return { id }; };
+    export const actualizarPlanificacionDetallada = async () => ({ success: true });
     export const obtenerPlanificacionesDetalladas = async () => ({ data: [...g.almacen].filter(([r]) => r.startsWith("planificaciones/")).map(([r, d]) => ({ id: r.split("/")[1], ...structuredClone(d) })) });`,
   nada: `export const getCurricularContentForUnit = 0, cosecharSecuenciaDeUnidad = 0, cosecharActividadesDeUnidad = 0, crearEvidencia = 0, obtenerEstudiantesPorCurso = async () => [];`,
 };
