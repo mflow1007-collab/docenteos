@@ -5589,6 +5589,15 @@ const _generarFasesConIA = async (
       if (observaciones.quitadas) avisosRedaccionIA.push(`Fase ${fase.numero}: se quitó de las observaciones lo que narraba hechos que aún no han ocurrido`);
     }
 
+    // Indicadores que la IA puso fuera de los precargados de la unidad: el validador
+    // los quitó de la clase (validateBatch); la fase lo avisa al docente.
+    const quitadosFase = [...new Set(weekPlan.clases.slice(0, numClases)
+      .flatMap((c) => (Array.isArray(c?.indicadoresQuitados) ? c.indicadoresQuitados : [])))];
+    if (quitadosFase.length) {
+      fase.avisoIndicadores = `Se ${quitadosFase.length === 1 ? "quitó 1 indicador" : `quitaron ${quitadosFase.length} indicadores`} fuera de la unidad (${quitadosFase.join(", ")}).`;
+      advertenciasIA.push(`Fase ${fase.numero}: ${fase.avisoIndicadores}`);
+    }
+
     // generateWeekPlan actualiza esta memoria internamente. El respaldo no,
     // por eso solo incorporamos aquí sus clases determinísticas.
     if (weekPlan._origenComposicion === "base_curricular") {
