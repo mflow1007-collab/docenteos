@@ -262,7 +262,7 @@ const estructuraParaInstrumentoPlaneado = ({ tipoNorm, clase = {}, capa = {} }) 
     indicadores: (baseItems.length ? baseItems : ["Evidencia el aprendizaje esperado"]).slice(0, 8).map((item, index) => ({
       id: `ind-${index + 1}`,
       indicador: textoCorto(item, 120),
-      si: true,
+      si: false,
       no: false,
     })),
   };
