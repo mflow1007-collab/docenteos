@@ -29,7 +29,7 @@ import { esUsuarioDocenteOS } from "./utils/permisos.js";
 import { claveCupoGrado, calcularDesbloqueo, evaluarCupo, parcheDescuentoCredito } from "./utils/cupoGrado.js";
 import { COMP_CODIGOS, resolverCI, resolverPI } from "./constants/registroCodigos.js";
 import { aplicarNotaEnCelda } from "./services/hiloPedagogico.js";
-import { verificarTamanoDocumento, fusionarComoFirestore } from "./utils/tamanoDocumento.js";
+import { verificarTamanoDocumento, fusionarComoFirestore, quitarDuplicadosUnidad, rellenarDuplicadosUnidad } from "./utils/tamanoDocumento.js";
 import { payloadRemotoDePagina, sinIndefinidos } from "./utils/registroGuardado.js";
 import { aplicarHorariosACursos } from "./utils/horarioSemanal.js";
 import { aplicarListaACurso } from "./utils/horaExtra.js";
@@ -235,7 +235,8 @@ export const guardarPlanificacionDetallada = async (planificacion, opciones = {}
         periodo: meta.periodo || "Período no definido",
         tema: meta.tema || meta.titulo || "Tema no definido",
         competencia: meta.competenciaSeleccionada || "Competencia no definida",
-        contenido: planificacion,
+        // Sin las copias repetidas de la unidad; se rellenan al leer.
+        contenido: quitarDuplicadosUnidad(planificacion),
         ...camposHilo,
         usuario: user.uid,
         usuarioEmail: user.email,
@@ -289,7 +290,12 @@ export const obtenerPlanificacionesDetalladas = async () => {
       const planificaciones = [];
 
       querySnapshot.forEach((registro) => {
-        planificaciones.push({ id: registro.id, ...registro.data() });
+        const datos = registro.data();
+        planificaciones.push({
+          id: registro.id,
+          ...datos,
+          ...(datos.contenido ? { contenido: rellenarDuplicadosUnidad(datos.contenido) } : {}),
+        });
       });
 
       const toMs = (ts) => ts?.toMillis?.() ?? new Date(ts || 0).getTime();
@@ -323,7 +329,11 @@ export const actualizarPlanificacionDetallada = async (planificacionId, patch = 
       if (snap.data()?.usuario !== user.uid) {
         throw new Error("No tienes permiso para modificar esta planificación");
       }
-      const parche = { ...patch, updatedAt: serverTimestamp() };
+      const parche = {
+        ...patch,
+        ...(patch.contenido ? { contenido: quitarDuplicadosUnidad(patch.contenido) } : {}),
+        updatedAt: serverTimestamp(),
+      };
       // A4: con merge, el documento final = lo existente fusionado con el parche.
       verificarTamanoDocumento(fusionarComoFirestore(snap.data(), parche), {
         que: "La planificación actualizada",
