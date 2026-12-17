@@ -87,7 +87,7 @@ const parseInstrumentJSON = (text, prompt, curriculo, crearDraftFn, crearCriteri
         indicadores: data.indicadores.slice(0, 10).map((ind, i) => ({
           id: `ind-${Date.now()}-${i}`,
           indicador: typeof ind === "string" ? ind : (ind.indicador || `Indicador ${i + 1}`),
-          si: true,
+          si: false,
           no: false,
         })),
       };
@@ -160,7 +160,7 @@ const crearCriterio = (index = 0) => ({
 const crearIndicador = (index = 0) => ({
   id: `ind-${Date.now()}-${index}-${Math.random().toString(36).slice(2, 6)}`,
   indicador: ["Participa con claridad", "Aplica el conocimiento", "Colabora con el grupo", "Sustenta su respuesta"][index % 4],
-  si: true,
+  si: false,
   no: false,
 });
 
