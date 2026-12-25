@@ -12,7 +12,12 @@ const AdminContext = createContext(null)
 export function AdminProvider({ children }) {
   const { user, cargando } = useAuth()
 
-  const esAdmin = esUsuarioDocenteOS(user?.email)
+  // Mismo criterio que isAdmin() en firestore.rules e isAdminUser en la API:
+  // admin@docenteos.com exacto, o @docenteos.com con el correo verificado.
+  const esAdmin = esUsuarioDocenteOS(user?.email) && (
+    user?.emailVerified === true
+    || String(user?.email || '').trim().toLowerCase() === 'admin@docenteos.com'
+  )
 
   const valor = {
     esAdmin,

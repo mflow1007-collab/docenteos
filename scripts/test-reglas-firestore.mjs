@@ -319,6 +319,80 @@ await check("docente NO se agrega a la lista", () =>
 await check("admin edita la lista", () =>
   assertSucceeds(setDoc(doc(admin, "limitesIlimitados", "otro@ejemplo.com"), { correo: "otro@ejemplo.com" })));
 
+// ── Panel de admin cerrado (plan-panel-admin, dic 2026) ─────────────────────
+// Un docente (verificado o no) y una cuenta @docenteos.com SIN verificar no
+// leen ni escriben lo que usa el panel. @docenteos.com verificado sí entra.
+console.log("\nPanel de admin cerrado");
+const dominioSinVerificar = env.authenticatedContext("dom-sv", { email: "intruso@docenteos.com", email_verified: false }).firestore();
+const dominioVerificado = env.authenticatedContext("dom-v", { email: "equipo@docenteos.com", email_verified: true }).firestore();
+await env.withSecurityRulesDisabled(async (ctx) => {
+  const db = ctx.firestore();
+  for (const col of ["configuracionGlobal", "promptsIA", "admin_potente_ia_trabajos", "aiLogs", "le_insights", "paymentReports", "payments", "auditoria"]) {
+    await setDoc(doc(db, col, "p1"), { x: 1 });
+  }
+  await setDoc(doc(db, "usuarios", OTRO), { nombre: "Otro" });
+});
+const PANEL_SOLO_ADMIN = ["configuracionGlobal", "promptsIA", "admin_potente_ia_trabajos", "aiLogs", "le_insights", "paymentReports", "payments", "auditoria"];
+for (const [quien, db] of [["docente", docente], ["@docenteos.com sin verificar", dominioSinVerificar]]) {
+  for (const col of PANEL_SOLO_ADMIN) {
+    await check(`${quien} NO lee ${col}`, () => assertFails(getDoc(doc(db, col, "p1"))));
+  }
+  await check(`${quien} NO escribe configuracionGlobal`, () =>
+    assertFails(setDoc(doc(db, "configuracionGlobal", "seguridad"), { x: 1 })));
+  await check(`${quien} NO escribe config/ia-gateway`, () =>
+    assertFails(setDoc(doc(db, "config", "ia-gateway"), { priority: ["openai"] })));
+  await check(`${quien} NO escribe curricularContent`, () =>
+    assertFails(setDoc(doc(db, "curricularContent", "m1"), { area: "x" })));
+  await check(`${quien} NO lee el perfil de otro docente`, () =>
+    assertFails(getDoc(doc(db, "usuarios", OTRO))));
+}
+await check("docente NO se agrega a admins/", () =>
+  assertFails(setDoc(doc(docente, "admins", DOCENTE), { activo: true })));
+await check("@docenteos.com sin verificar NO se agrega a admins/", () =>
+  assertFails(setDoc(doc(dominioSinVerificar, "admins", "dom-sv"), { activo: true })));
+await check("docente NO se cambia el rol a admin", async () => {
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    await setDoc(doc(ctx.firestore(), "usuarios", "rol-1"), { nombre: "R", rol: "docente" });
+  });
+  await assertFails(updateDoc(doc(ctxDe("rol-1"), "usuarios", "rol-1"), { rol: "admin" }));
+});
+await check("@docenteos.com verificado lee configuracionGlobal", () =>
+  assertSucceeds(getDoc(doc(dominioVerificado, "configuracionGlobal", "p1"))));
+await check("admin@docenteos.com lee aiLogs", () =>
+  assertSucceeds(getDoc(doc(admin, "aiLogs", "p1"))));
+
+// ── Cuenta sin correo verificado (alta por la API de Firebase Auth) ──────────
+// La pantalla de registro filtra el dominio, pero Firebase Auth acepta altas
+// por su API con cualquier correo. Sin verificar no lee ni crea en lo
+// compartido; su propio perfil (usuarios/{uid}) sigue igual.
+console.log("\nCuenta sin correo verificado");
+const sinVerificar = env.authenticatedContext("sv-1", { email: "alguien@gmail.com", email_verified: false }).firestore();
+await env.withSecurityRulesDisabled(async (ctx) => {
+  const db = ctx.firestore();
+  for (const col of ["curricularContent", "knowledgeSources", "bic_planes", "ke_estilos", "bancoAprendizaje", "bp_temas", "config", "centros", "materiales", "fuentesOficiales", "curriculos"]) {
+    await setDoc(doc(db, col, "c1"), { x: 1 });
+  }
+});
+for (const col of ["curricularContent", "knowledgeSources", "bic_planes", "ke_estilos", "bancoAprendizaje", "bp_temas", "config", "centros", "materiales", "fuentesOficiales", "curriculos"]) {
+  await check(`sin verificar NO lee ${col}`, () => assertFails(getDoc(doc(sinVerificar, col, "c1"))));
+}
+await check("sin verificar NO crea centros", () =>
+  assertFails(setDoc(nuevo(sinVerificar, "centros"), { nombre: "X" })));
+await check("sin verificar NO crea payments", () =>
+  assertFails(setDoc(nuevo(sinVerificar, "payments"), { monto: 1 })));
+await check("sin verificar NO crea auditoria", () =>
+  assertFails(setDoc(nuevo(sinVerificar, "auditoria"), { accion: "x" })));
+await check("sin verificar NO crea en bic_planes", () =>
+  assertFails(setDoc(nuevo(sinVerificar, "bic_planes"), bicItem("sv-1"))));
+await check("sin verificar NO crea borrador en bp_temas", () =>
+  assertFails(setDoc(nuevo(sinVerificar, "bp_temas"), bpBorrador("sv-1"))));
+await check("sin verificar SÍ crea su propio perfil (registro)", () =>
+  assertSucceeds(setDoc(doc(sinVerificar, "usuarios", "sv-1"), { uid: "sv-1", nombre: "S", estado: "pendiente" })));
+await check("docente verificado sigue leyendo curricularContent", () =>
+  assertSucceeds(getDoc(doc(docente, "curricularContent", "c1"))));
+await check("docente verificado sigue creando centros", () =>
+  assertSucceeds(setDoc(nuevo(docente, "centros"), { nombre: "Liceo" })));
+
 await env.cleanup();
 console.log(`\n${pasos} ok, ${fallos} fallos`);
 process.exit(fallos ? 1 : 0);
