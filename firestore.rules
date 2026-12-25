@@ -25,6 +25,14 @@ service cloud.firestore {
       return isAuth() && request.auth.uid == uid;
     }
 
+    // Cuenta con correo verificado (o admin). La pantalla de registro filtra el
+    // dominio, pero Firebase Auth acepta altas por su API con cualquier correo:
+    // sin verificar no se lee ni se crea en lo compartido (plan-panel-admin,
+    // dic 2026). Lo propio de cada docente (usuarios/{uid}, etc.) no cambia.
+    function isDocente() {
+      return isAuth() && (request.auth.token.email_verified == true || isAdmin());
+    }
+
     // ── Etapa E: créditos y cupo de planes por grado + asignatura ────────────
     // Los créditos solo los sube el admin (o la consola). El docente puede
     // descontarlos (cupo con crédito), nunca aumentarlos.
@@ -279,7 +287,7 @@ service cloud.firestore {
 
     // ── Auditoría ────────────────────────────────────────────────────────────
     match /auditoria/{docId} {
-      allow create: if isAuth();
+      allow create: if isDocente();
       allow read, update, delete: if isAdmin();
     }
 
@@ -288,7 +296,7 @@ service cloud.firestore {
     // El compilador de reglas no admite "ñ" en una ruta literal: se usa un
     // comodín y el nombre se compara como cadena. Solo aplica a esa colección.
     match /{coleccionDC}/{docId} {
-      allow read: if coleccionDC == 'diseñoCurricular' && isAuth();
+      allow read: if coleccionDC == 'diseñoCurricular' && isDocente();
       allow write: if coleccionDC == 'diseñoCurricular' && isAdmin();
     }
 
@@ -297,8 +305,8 @@ service cloud.firestore {
     // Escritura: docentes pueden crear su propio centro al completar perfil
     // ID-15: update restringido a isAdmin() para evitar que docentes editen centros ajenos
     match /centros/{centroId} {
-      allow read: if isAuth();
-      allow create: if isAuth();
+      allow read: if isDocente();
+      allow create: if isDocente();
       allow update: if isAdmin();
       allow delete: if isAdmin();
     }
@@ -312,7 +320,7 @@ service cloud.firestore {
 
     // ── Pagos ────────────────────────────────────────────────────────────────
     match /payments/{docId} {
-      allow create: if isAuth();
+      allow create: if isDocente();
       allow read, update, delete: if isAdmin();
     }
     match /paymentReports/{docId} {
@@ -322,7 +330,7 @@ service cloud.firestore {
     // ── Configuración del sistema ─────────────────────────────────────────────
     // config/ia-gateway es leído por todos los usuarios para el gateway de IA
     match /config/{docId} {
-      allow read: if isAuth();
+      allow read: if isDocente();
       allow write: if isAdmin();
     }
 
@@ -343,59 +351,59 @@ service cloud.firestore {
         && d.calidad is int && d.calidad >= 0 && d.calidad <= 75;
     }
     match /bic_planes/{docId} {
-      allow read: if isAuth();
-      allow create: if isAdmin() || (isAuth() && bicItemInicial());
+      allow read: if isDocente();
+      allow create: if isAdmin() || (isDocente() && bicItemInicial());
       allow update, delete: if isAdmin();
     }
     match /bic_versiones/{docId} {
-      allow read: if isAuth();
+      allow read: if isDocente();
       allow create: if isAdmin()
-        || (isAuth() && request.resource.data.creadoPor == request.auth.uid);
+        || (isDocente() && request.resource.data.creadoPor == request.auth.uid);
       allow update, delete: if isAdmin();
     }
     match /bic_actividades/{docId} {
-      allow read: if isAuth();
-      allow create: if isAdmin() || (isAuth() && bicItemInicial());
+      allow read: if isDocente();
+      allow create: if isAdmin() || (isDocente() && bicItemInicial());
       allow update, delete: if isAdmin();
     }
     match /bic_instrumentos/{docId} {
-      allow read: if isAuth();
-      allow create: if isAdmin() || (isAuth() && bicItemInicial());
+      allow read: if isDocente();
+      allow create: if isAdmin() || (isDocente() && bicItemInicial());
       allow update, delete: if isAdmin();
     }
     match /bic_auditorias/{docId} {
-      allow read: if isAuth();
+      allow read: if isDocente();
       allow create: if isAdmin()
-        || (isAuth() && request.resource.data.auditadoPor == request.auth.uid);
+        || (isDocente() && request.resource.data.auditadoPor == request.auth.uid);
       allow update, delete: if isAdmin();
     }
 
     // ── Knowledge Engine ──────────────────────────────────────────────────────
     match /ke_topics/{docId} {
-      allow read: if isAuth();
+      allow read: if isDocente();
       allow write: if isAdmin();
     }
     // Los estilos los crean los docentes al entrenar su IA: nacen pendientes y
     // privados; activarlos o publicarlos es del admin (StyleEngine.extractStyle)
     match /ke_estilos/{docId} {
-      allow read: if isAuth();
-      allow create: if isAdmin() || (isAuth()
+      allow read: if isDocente();
+      allow create: if isAdmin() || (isDocente()
         && request.resource.data.uid == request.auth.uid
         && request.resource.data.estado == 'pendiente'
         && request.resource.data.visibilidad == 'privada');
       allow update, delete: if isAdmin();
     }
     match /ke_ejemplos/{docId} {
-      allow read: if isAuth();
+      allow read: if isDocente();
       allow write: if isAdmin();
     }
     // Agentes y sus subcollections de memoria
     match /ke_agentes/{agentId} {
-      allow read: if isAuth();
+      allow read: if isDocente();
       allow write: if isAdmin();
 
       match /ke_memoria/{memId} {
-        allow read: if isAuth();
+        allow read: if isDocente();
         allow write: if isAdmin();
       }
       match /ke_versiones/{verId} {
@@ -420,12 +428,12 @@ service cloud.firestore {
     // y en el Asesor Pedagógico. Son metadatos de fuentes oficiales, no datos
     // sensibles. Escritura solo admin.
     match /knowledgeSources/{docId} {
-      allow read: if isAuth();
+      allow read: if isDocente();
       allow write: if isAdmin();
     }
     // Contenido curricular estructurado — docentes leen para generar planificaciones
     match /curricularContent/{docId} {
-      allow read: if isAuth();
+      allow read: if isDocente();
       allow write: if isAdmin();
     }
     // ── Banco de Aprendizaje (secuencias cosechadas) ─────────────────────────
@@ -433,8 +441,8 @@ service cloud.firestore {
     // propio uid en la procedencia. Validar/retirar/servir es del admin.
     // El gate de servicio (config/banco-aprendizaje) nace apagado.
     match /bancoAprendizaje/{docId} {
-      allow read: if isAuth();
-      allow create: if isAuth()
+      allow read: if isDocente();
+      allow create: if isDocente()
         && request.resource.data.estado == 'cosechada'
         && request.resource.data.procedencia.docenteUid == request.auth.uid;
       allow update, delete: if isAdmin();
@@ -448,17 +456,17 @@ service cloud.firestore {
 
     // ── Fuentes oficiales MINERD ───────────────────────────────────────────────
     match /fuentesOficiales/{docId} {
-      allow read: if isAuth();
+      allow read: if isDocente();
       allow write: if isAdmin();
     }
     match /fuentesCambios/{docId} {
-      allow read: if isAuth();
+      allow read: if isDocente();
       allow write: if isAdmin();
     }
 
     // ── Materiales educativos ─────────────────────────────────────────────────
     match /materiales/{docId} {
-      allow read: if isAuth();
+      allow read: if isDocente();
       allow write: if isAdmin();
     }
 
@@ -469,32 +477,32 @@ service cloud.firestore {
     // El docente solo crea borradores a su nombre (metaCrear en
     // bancoPedagogicoService); aprobar u oficializar es del admin.
     function bpBorradorPropio() {
-      return isAuth()
+      return isDocente()
         && request.resource.data.estado == 'draft'
         && request.resource.data.creadoPor == request.auth.uid;
     }
     match /bp_temas/{docId} {
-      allow read: if isAuth();
+      allow read: if isDocente();
       allow create: if isAdmin() || bpBorradorPropio();
       allow update, delete: if isAdmin();
     }
     match /bp_actividades/{docId} {
-      allow read: if isAuth();
+      allow read: if isDocente();
       allow create: if isAdmin() || bpBorradorPropio();
       allow update, delete: if isAdmin();
     }
     match /bp_instrumentos/{docId} {
-      allow read: if isAuth();
+      allow read: if isDocente();
       allow create: if isAdmin() || bpBorradorPropio();
       allow update, delete: if isAdmin();
     }
     match /bp_recursos/{docId} {
-      allow read: if isAuth();
+      allow read: if isDocente();
       allow create: if isAdmin() || bpBorradorPropio();
       allow update, delete: if isAdmin();
     }
     match /bp_neae/{docId} {
-      allow read: if isAuth();
+      allow read: if isDocente();
       allow create: if isAdmin() || bpBorradorPropio();
       allow update, delete: if isAdmin();
     }
@@ -539,11 +547,11 @@ service cloud.firestore {
 
     // Catálogo de currículos (páginas admin) y fuentes aprobadas del monitor
     match /curriculos/{docId} {
-      allow read: if isAuth();
+      allow read: if isDocente();
       allow write: if isAdmin();
     }
     match /fuentesAprobadas/{docId} {
-      allow read: if isAuth();
+      allow read: if isDocente();
       allow write: if isAdmin();
     }
 

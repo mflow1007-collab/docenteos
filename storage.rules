@@ -25,10 +25,16 @@ service firebase.storage {
       );
     }
 
+    // Correo verificado (o admin), igual que isDocente() en firestore.rules:
+    // una cuenta creada por la API de Auth sin verificar no lee lo compartido.
+    function isDocente() {
+      return isAuth() && (request.auth.token.email_verified == true || isAdmin());
+    }
+
     // PDFs oficiales del Banco de Conocimiento: solo admins escriben;
     // lectura autenticada (los docentes pueden consultar la fuente).
     match /bancoConocimiento/{allPaths=**} {
-      allow read: if isAuth();
+      allow read: if isDocente();
       allow write: if isAdmin()
         && request.resource.size < 30 * 1024 * 1024
         && request.resource.contentType == 'application/pdf';
@@ -36,7 +42,7 @@ service firebase.storage {
 
     // Imágenes temáticas de planificaciones: cada docente solo en su carpeta.
     match /planificaciones/{userId}/{allPaths=**} {
-      allow read: if isAuth();
+      allow read: if isDocente();
       allow write: if isAuth() && request.auth.uid == userId
         && request.resource.size < 10 * 1024 * 1024;
     }
