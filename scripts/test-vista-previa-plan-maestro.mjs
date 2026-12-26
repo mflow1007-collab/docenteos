@@ -12,7 +12,7 @@ import { readFileSync } from "node:fs";
 import {
   PLAN_MAESTRO_INICIAL, calcularVistaPrevia, resolverIndicadoresEstructurados, competenciasDeMalla,
   temasDeLaUnidad, elegirEstrategia, alternarUnionConSiguiente, fijarPartes, fijarSesiones,
-  repartirDeNuevo, alternarCompetencia, alternarIndicador, alternarAspecto,
+  repartirDeNuevo, alternarCompetencia, alternarIndicador, alternarAspecto, prellenarPlanMaestro,
 } from "../src/services/vistaPreviaPlanMaestroService.js";
 import { INDICADORES_INGLES_2DO_ESTRUCTURADOS as IND } from "../src/data/indicadoresIngles2doEstructurados.js";
 
@@ -53,6 +53,25 @@ check("plan con el formulario: 16 sesiones, 7 fases, temas de la unidad", () => 
 
 check("sin temas combinados, el tema es el título", () => {
   igual(temasDeLaUnidad({ titulo: " Escuela y educación ", temasSeleccionados: [] }), ["Escuela y educación"], "tema");
+});
+
+check("un título libre se lleva a su tema oficial, como en el generador (2do B, 17 dic)", () => {
+  const ingles = { grado: "2do Secundaria", asignatura: "Inglés", temasSeleccionados: [] };
+  igual(temasDeLaUnidad({ ...ingles, titulo: "Food and Healthy Eating" }), ["Alimentación"], "título en inglés");
+  igual(temasDeLaUnidad({ ...ingles, titulo: "Unidad 3" }), ["Unidad 3"], "sin coincidencia queda el título");
+  igual(temasDeLaUnidad({ titulo: "Food and Healthy Eating", temasSeleccionados: [] }), ["Food and Healthy Eating"], "sin grado ni asignatura no hay tabla");
+  igual(temasDeLaUnidad({ ...ingles, titulo: "X", temasSeleccionados: ["Salud y cuidados físicos"] }), ["Salud y cuidados físicos"], "los combinados no cambian");
+});
+
+check("«Food and Healthy Eating» se prellena como Alimentación: 3 indicadores y su situación", () => {
+  const competencias = competenciasDeMalla(malla, IND);
+  const datos = {
+    titulo: "Food and Healthy Eating", grado: "2do Secundaria", asignatura: "Inglés", temasSeleccionados: [],
+    competenciasFundamentalesSeleccionadas: ["Comunicativa", "Científica y Tecnológica"],
+  };
+  const { planMaestro, productoFinalTexto } = prellenarPlanMaestro({ datos, indicadores: IND, competencias });
+  igual([...planMaestro.indicadoresElegidos].sort(), ["ING-2-I02", "ING-2-I03", "ING-2-I14"], "indicadores");
+  igual(productoFinalTexto, "Our Community Food Guide", "producto de la situación de Alimentación");
 });
 
 check("al marcar una competencia entran todos sus indicadores; al quitarla salen con sus aspectos", () => {

@@ -2044,7 +2044,7 @@ export const fallosQueDetienen = (mapa) => {
   reales.filter((f) => f.indicadores.length > TOPE_INDICADORES_POR_CLASE).forEach((f) => fallos.push(`la clase ${f.clase} evalúa ${f.indicadores.length} indicadores y solo muestra ${TOPE_INDICADORES_POR_CLASE}`));
   const sumativos = new Set(reales.flatMap((f) => f.tareas.filter((t) => t.sumativa).flatMap((t) => t.indicadores.filter((id) => muestra(f).includes(id)))));
   const sinLugar = mapa.indicadores.filter((id) => !sumativos.has(id));
-  if (sinLugar.length) fallos.push(`los indicadores ${sinLugar.join(", ")} no caben en las clases sumativas de la unidad: cada clase evalúa como máximo ${TOPE_INDICADORES_POR_CLASE}, y comprender va en una tarea sumativa, producir e interactuar en otra. Elige menos indicadores`);
+  if (sinLugar.length) fallos.push(`los indicadores ${sinLugar.join(", ")} no caben en las clases sumativas de la unidad: cada clase evalúa como máximo ${TOPE_INDICADORES_POR_CLASE}, y comprender va en una tarea sumativa, producir e interactuar en otra. Elige menos indicadores en Personalizar la unidad › Plan de la unidad › Competencias e indicadores`);
   return [...new Set(fallos)];
 };
 
