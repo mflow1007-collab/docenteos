@@ -25,6 +25,7 @@ import {
   validarSituacion, propuestasParaTemas, usarSemilla, alinearSiNoHay, recomendarEstrategia, aceptarRealineacion,
   borradorSituacion, productoSugerido, seccionesSugeridas,
 } from "./situacionAprendizajeService.js";
+import { sugerirTemaOficial } from "./curriculumCombinacionService.js";
 
 // Mallas con indicadores estructurados (Etapa 1). Solo Inglés 2do por ahora.
 const ESTRUCTURADOS_DISPONIBLES = [
@@ -89,12 +90,18 @@ export const competenciasDeMalla = (mallaPayload, indicadores) => {
   });
 };
 
-/** Temas de la unidad: los combinados o, si no hay, el título (igual que el generador). */
-export const temasDeLaUnidad = ({ temasSeleccionados = [], titulo = "", tema = "" } = {}) => {
+/**
+ * Temas de la unidad: los combinados o, si no hay, el título (igual que el generador). Un título libre
+ * ("Food and Healthy Eating") se lleva a su tema oficial con sugerirTemaOficial, como hace el generador, para que el
+ * prellenado use las funciones y la situación de ese tema. Sin tabla de temas o sin coincidencia, queda el título.
+ */
+export const temasDeLaUnidad = ({ temasSeleccionados = [], titulo = "", tema = "", grado = "", asignatura = "" } = {}) => {
   const lista = (temasSeleccionados || []).map((t) => String(t || "").trim()).filter(Boolean);
   if (lista.length) return lista;
   const unico = String(tema || titulo || "").trim();
-  return unico ? [unico] : [];
+  if (!unico) return [];
+  const oficiales = Object.keys(tablaFuncionesDe({ grado, asignatura })?.temas || {});
+  return [sugerirTemaOficial(unico, oficiales)?.tema || unico];
 };
 
 /** Contenidos de cada tema, solo del bloque contenidosPorTema de la malla. */

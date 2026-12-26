@@ -51,7 +51,8 @@ check("solo con el título la unidad queda lista para generar (tema sin situaci�
 });
 
 check("se elige la competencia Comunicativa con todos sus indicadores", () => {
-  const d = prellenar({ ...base, titulo: "My family and friends" });
+  // Un título sin tema oficial: "My family and friends" ya se lleva a Relaciones humanas y sociales (2do B, 17 dic).
+  const d = prellenar({ ...base, titulo: "Unit 1" });
   const comunicativa = competencias.find((c) => /comunicativa/i.test(c.nombre));
   igual(d.planMaestro.competenciasElegidas, [comunicativa.id], "competencia");
   const suyos = estructura.indicadores.filter((i) => i.competenciaId === comunicativa.id).map((i) => i.id);
