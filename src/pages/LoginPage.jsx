@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { useNavigate, Link } from 'react-router-dom'
-import { signInWithEmailAndPassword, setPersistence, browserLocalPersistence, browserSessionPersistence, sendEmailVerification, signOut } from 'firebase/auth'
+import { signInWithEmailAndPassword, setPersistence, browserLocalPersistence, browserSessionPersistence, sendEmailVerification, sendPasswordResetEmail, signOut } from 'firebase/auth'
 import { doc, getDoc } from 'firebase/firestore'
 import {
   Brain, BarChart3, BookOpen, ClipboardList,
@@ -9,6 +9,7 @@ import {
 } from 'lucide-react'
 import { auth, db } from '../firebase.js'
 import { requiereSegundoFactor, resolverLoginMFA } from '../services/mfaService.js'
+import { motivoParaNoEnviar, resultadoRecuperacion } from '../utils/recuperarContrasena.js'
 import './LoginPage.css'
 
 // ── Routing por rol ──────────────────────────────────────────────────────────
@@ -43,6 +44,12 @@ function validarCorreo(correo) {
   if (!c.endsWith(DOMINIO) && c !== ADMIN)
     return 'Solo se permiten cuentas institucionales del MINERD o cuenta administrativa autorizada.'
   return null
+}
+
+// ── Enlace para crear otra contraseña (correo de Firebase, en español) ────────
+const enviarEnlaceContrasena = (correo) => {
+  auth.languageCode = 'es'
+  return sendPasswordResetEmail(auth, correo)
 }
 
 // ── Beneficios del panel izquierdo ───────────────────────────────────────────
@@ -88,7 +95,7 @@ export default function LoginPage() {
   const [cargando,      setCargando]      = useState(false)
   const [error,         setError]         = useState('')
   const [cuentaSinVerificar, setCuentaSinVerificar] = useState(null) // user que intentó entrar sin verificar
-  const [reenvio,       setReenvio]       = useState('') // mensaje tras reenviar el correo
+  const [reenvio,       setReenvio]       = useState('') // mensaje tras enviar un correo (verificación o contraseña)
   const [errorMFA,      setErrorMFA]      = useState(null) // error que pide 2.º factor
   const [codigoMFA,     setCodigoMFA]     = useState('')   // código TOTP que escribe el usuario
 
@@ -110,6 +117,27 @@ export default function LoginPage() {
     } finally {
       setCargando(false)
     }
+  }
+
+  // «¿Olvidó su contraseña?»: Firebase envía el enlace al correo escrito arriba.
+  // El mensaje es el mismo exista o no la cuenta (utils/recuperarContrasena.js).
+  const recuperarContrasena = async () => {
+    setReenvio(''); setError('')
+    const motivo = motivoParaNoEnviar(correo, { correoAdmin: ADMIN, validarCorreo })
+    if (motivo) { setError(motivo); return }
+    if (!auth)  { setError('El servicio de autenticación no está disponible.'); return }
+    setCargando(true)
+    let codigo = ''
+    try {
+      await enviarEnlaceContrasena(correo.trim())
+    } catch (err) {
+      codigo = err?.code || 'desconocido'
+    } finally {
+      setCargando(false)
+    }
+    const { enviado, texto } = resultadoRecuperacion(codigo)
+    if (enviado) setReenvio(texto)
+    else setError(texto)
   }
 
   // Post-login común: bloquea si el correo no está verificado, resuelve el rol
@@ -399,9 +427,8 @@ export default function LoginPage() {
                   type="button"
                   className="lp-link"
                   tabIndex={4}
-                  onClick={() => setError(
-                    'Para restablecer su contraseña, contacte al administrador de su centro educativo.'
-                  )}
+                  disabled={cargando}
+                  onClick={recuperarContrasena}
                 >
                   ¿Olvidó su contraseña?
                 </button>
